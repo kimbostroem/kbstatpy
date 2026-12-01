@@ -1,5 +1,11 @@
 # Changes
 
+## [1.59.1] - 2026-12-01
+
+### Changes
+
+- `Summary.txt` starts with the results: the ANOVA and the post-hoc table follow the formula directly; model information, fit statistics and variance components come after them. No numbers change.
+
 ## [1.59.0] - 2026-12-01
 
 ### Features

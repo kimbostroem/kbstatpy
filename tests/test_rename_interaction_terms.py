@@ -55,6 +55,19 @@ def test_coded_terms_use_display_names():
                    'ab1', 'Periodic', ''], got
 
 
+def section(s, head):
+    """The text of one Summary.txt section: from its heading to the next one.
+
+    Cut by headings, not by which section follows which: the order changed in
+    1.59.1 (results first), and a slice between two fixed headings came out
+    empty, so the assertions tested nothing or failed for the wrong reason.
+    """
+    import re
+    i = s.index(head)
+    nxt = re.search(r'\n[A-Z][A-Z ()/-]+\n-{3,}', s[i + len(head):])
+    return s[i:i + len(head) + (nxt.start() if nxt else len(s))]
+
+
 def test_summary_variance_terms_and_posthoc_headers_renamed():
     rng = np.random.default_rng(1)
     n = 12
@@ -73,10 +86,10 @@ def test_summary_variance_terms_and_posthoc_headers_renamed():
         warnings.simplefilter('ignore')
         k.run()
     s = k.output.results[0].summary
-    fe = s[s.index('FIXED EFFECTS'):s.index('ANOVA')] if 'FIXED EFFECTS' in s else ''
+    fe = section(s, 'FIXED EFFECTS') if 'FIXED EFFECTS' in s else ''
     assert 'cond' not in fe, fe
-    vc = s[s.index('VARIANCE COMPONENTS'):s.index('POST-HOC')]
-    ph = s[s.index('POST-HOC'):]
+    vc = section(s, 'VARIANCE COMPONENTS')
+    ph = section(s, 'POST-HOC')
     # depending on the fit, R names the slope terms by coded column (cond1)
     # or by level (conda, condb), and the group subj or subj.1
     assert 'Condition' in vc and 'cond' not in vc and 'subj' not in vc, vc

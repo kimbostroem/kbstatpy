@@ -6827,6 +6827,10 @@ class Kbstat(CurveMixin):
             lines.append(f'  as written: {self._formula_with_y(_written, self.options.y)}')
         lines += self._offset_note()
         lines.append('')
+        # The results (ANOVA, post-hoc) are moved up to here at the end: they are
+        # what a reader opens the file for, and behind 30-odd lines of model
+        # information students did not find them. The marks below cut the blocks.
+        _i_info = len(lines)
 
         # --- Model information ---
         n_obs = self._n_obs_label()
@@ -6960,6 +6964,7 @@ class Kbstat(CurveMixin):
             lines += ['FIXED EFFECTS', '-------------', coef_df.to_string(), '']
 
         # --- ANOVA table ---
+        _i_anova = len(lines)
         if self.anova_table is not None and self.intercept_test is not None:
             lines += self._intercept_test_lines()
         elif self.anova_table is not None:
@@ -7002,7 +7007,7 @@ class Kbstat(CurveMixin):
                     '',
                     'Both come from emmeans::joint_tests. Neither is an error, and neither',
                     'means the model is wrong -- they are the design telling you which',
-                    'questions it can answer. INTERACTION STRUCTURE above, when present,',
+                    'questions it can answer. INTERACTION STRUCTURE below, when present,',
                     'names the cells that are empty.',
                     '',
                 ]
@@ -7046,6 +7051,7 @@ class Kbstat(CurveMixin):
                         '',
                     ]
 
+        _i_var = len(lines)
         lines += self._variance_component_lines()
 
         # --- Model-structure comparison (opt-in) ---
@@ -7068,6 +7074,7 @@ class Kbstat(CurveMixin):
             lines += ['']
 
         # --- Post-hoc ---
+        _i_ph = len(lines)
         if self.posthoc_table is not None:
             ph = self.posthoc_table
             if hasattr(ph, 'to_pandas'):
@@ -7123,6 +7130,12 @@ class Kbstat(CurveMixin):
                     'are unaffected.',
                     '',
                 ]
+
+        _i_ph_end = len(lines)
+        # Results first: ANOVA and post-hoc right after the formula, then the
+        # model information, fit statistics, variance components and comparison.
+        lines = (lines[:_i_info] + lines[_i_anova:_i_var] + lines[_i_ph:_i_ph_end]
+                 + lines[_i_info:_i_anova] + lines[_i_var:_i_ph] + lines[_i_ph_end:])
 
         # --- What scaling was applied, and what it does not mean ---
         if self._scaled_covariates:
