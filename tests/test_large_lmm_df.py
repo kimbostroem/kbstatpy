@@ -181,10 +181,14 @@ def test_posthoc_workbook_keeps_small_p():
     50 ug) read 0.0000. The workbook keeps the double."""
     from kbstatpy.kbstat import Kbstat
     from kbstatpy.options import KbstatOptions
-    path = '/tmp/kbstatpy_posthoc_small_p.xlsx'
+    d = '/tmp/kbstatpy_posthoc_small_p'
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, 'Posthoc.xlsx')
     ph = pd.DataFrame({'a_1': ['x'], 'a_2': ['y'], 'diff': [1.23456],
                        'p': [4.550502e-10], 'pCorr': [2.730301e-09]})
-    Kbstat(KbstatOptions())._write_posthoc_xlsx(ph, path)
+    o = KbstatOptions()
+    o.table_out = 'xlsx'
+    Kbstat(o)._write_posthoc(ph, d, 'Posthoc')
     back = pd.read_excel(path)
     os.remove(path)
     assert np.isclose(back['p'][0], 4.550502e-10, rtol=1e-6, atol=0), back['p'][0]

@@ -325,6 +325,12 @@ class KbstatOptions:
     # source is recoverable (a REPL line, exec() of a string).
     save_script: bool = True
 
+    # Format of the result tables (Anova, Posthoc_<x>, Statistics, ...):
+    # 'csv' (default), 'xlsx', or both ('csv, xlsx'). csv opens everywhere,
+    # also in JupyterLab, which cannot open .xlsx. A table with several sheets
+    # is one workbook as .xlsx and one <stem>_<sheet>.csv per sheet as csv.
+    table_out: object = 'csv'
+
     remove_outliers_prefit: bool = False   # IQR-based outlier removal per group before fitting
     remove_outliers_postfit: bool = False  # Pearson-residual outlier removal after fitting (refits model)
 

@@ -906,6 +906,7 @@ class Kbstat(CurveMixin):
             setattr(o, _flag, _as_flag(getattr(o, _flag), _flag))
         o.slope_correlated = _as_flag(o.slope_correlated, 'slope_correlated',
                                       {'auto': 'auto'})
+        o.table_out = self._table_formats(o.table_out)
         # y_scale: normalize + validate ('linear' | 'log')
         ys = (o.y_scale or 'linear')
         o.y_scale = str(ys).strip().lower() or 'linear'
@@ -1273,7 +1274,7 @@ class Kbstat(CurveMixin):
                     summary += (f" Post-hoc p-values corrected across the levels with "
                                 f"split_correction = '{method}' (column pSplit); the "
                                 f"significance column and the plot brackets use pSplit. "
-                                f"See ../SplitCorrection.xlsx.")
+                                f"See ../{self._table_file('SplitCorrection')}.")
             self.output.results.append(ModelResult(
                 y=worker.options.y, split=lvl,
                 formula=worker._build_formula(),
@@ -3526,31 +3527,23 @@ class Kbstat(CurveMixin):
             os.makedirs(d, exist_ok=True)
             if res.anova is not None:
                 anova_df = res.anova.to_pandas() if hasattr(res.anova, 'to_pandas') else res.anova
-                self._disp_vals(anova_df, 'Term').to_excel(os.path.join(d, 'Anova.xlsx'), index=False)
-                print(f'Saved Anova.xlsx to {d}')
+                self._write_table(self._disp_vals(anova_df, 'Term'), d, 'Anova')
             _vif = getattr(res, 'vif', None)
             if _vif is not None and not _vif.empty:
-                self._disp_vals(_vif.sort_values('VIF', ascending=False),
-                                'variable').to_excel(
-                    os.path.join(d, 'VIF.xlsx'), index=False)
-                print(f'Saved VIF.xlsx to {d}')
+                self._write_table(self._disp_vals(_vif.sort_values('VIF', ascending=False),
+                                                  'variable'), d, 'VIF')
             if res.posthoc is not None:
                 # posthoc is a {variable: table} dict (one per posthoc_compare
-                # variable); write each as Posthoc_<variable>.xlsx.
+                # variable); write each as Posthoc_<variable>.
                 if isinstance(res.posthoc, dict):
                     for var, ph in res.posthoc.items():
-                        stem = f'Posthoc_{self._safe_name(_compare_label(var))}'
-                        self._write_posthoc_xlsx(ph, os.path.join(d, f'{stem}.xlsx'))
-                        print(f'Saved {stem}.xlsx to {d}')
+                        self._write_posthoc(ph, d, f'Posthoc_{self._safe_name(_compare_label(var))}')
                 else:
-                    self._write_posthoc_xlsx(res.posthoc, os.path.join(d, 'Posthoc.xlsx'))
-                    print(f'Saved Posthoc.xlsx to {d}')
+                    self._write_posthoc(res.posthoc, d, 'Posthoc')
             if res.statistics is not None:
-                self._disp_cols(res.statistics).to_excel(os.path.join(d, 'Statistics.xlsx'), index=False)
-                print(f'Saved Statistics.xlsx to {d}')
+                self._write_table(self._disp_cols(res.statistics), d, 'Statistics')
             if getattr(res, 'model_comparison', None) is not None and len(res.model_comparison):
-                res.model_comparison.to_excel(os.path.join(d, 'ModelComparison.xlsx'), index=False)
-                print(f'Saved ModelComparison.xlsx to {d}')
+                self._write_table(res.model_comparison, d, 'ModelComparison')
             if res.data is not None:
                 res.data.to_csv(os.path.join(d, 'Data.csv'), index=False)
                 print(f'Saved Data.csv to {d}')
@@ -3576,24 +3569,16 @@ class Kbstat(CurveMixin):
                 for A, tbl in (pa.get('per_level') or {}).items():
                     sheets.append((f'Profile_{A}'[:31], self._disp_cols(tbl)))
                 if sheets:
-                    with pd.ExcelWriter(os.path.join(d, 'LevelProfile.xlsx')) as writer:
-                        for name, tbl in sheets:
-                            tbl.to_excel(writer, sheet_name=name, index=False)
-                    print(f'Saved LevelProfile.xlsx to {d}')
+                    self._write_table(None, d, 'LevelProfile', sheets=sheets)
             if res.fig_profile_across is not None:
                 self._write_fig(res.fig_profile_across, d, 'LevelProfile', html=False, tight=True)
             for B, tr in (getattr(res, 'trend', None) or {}).items():
-                stem = f'Trend_{self._safe_name(B)}'
-                tr['table'].to_excel(os.path.join(d, f'{stem}.xlsx'), index=False)
-                print(f'Saved {stem}.xlsx to {d}')
+                self._write_table(tr['table'], d, f'Trend_{self._safe_name(B)}')
             if getattr(res, 'fig_profile_contrast', None) is not None:
                 self._write_fig(res.fig_profile_contrast, d, 'LevelProfileContrast',
                                 html=False, tight=True)
             if getattr(res, 'curve', None) is not None:
-                with pd.ExcelWriter(os.path.join(d, 'Curve.xlsx')) as writer:
-                    for name, tbl in res.curve['tables'].items():
-                        tbl.to_excel(writer, sheet_name=name, index=False)
-                print(f'Saved Curve.xlsx to {d}')
+                self._write_table(None, d, 'Curve', sheets=list(res.curve['tables'].items()))
                 if res.fig_curve_spm is not None:
                     self._write_fig(res.fig_curve_spm, d, 'CurveSPM', html=False, tight=True)
                 if res.fig_curve_means is not None:
@@ -3602,13 +3587,10 @@ class Kbstat(CurveMixin):
         for y_var, tbl in (getattr(output, 'split_corrections', None) or {}).items():
             d = os.path.join(out_dir, self._safe_name(y_var))
             os.makedirs(d, exist_ok=True)
-            tbl.to_excel(os.path.join(d, 'SplitCorrection.xlsx'), index=False)
-            print(f'Saved SplitCorrection.xlsx to {d}')
+            self._write_table(tbl, d, 'SplitCorrection')
 
         if output.multiple_comparisons is not None:
-            mc_path = os.path.join(out_dir, 'MultipleComparisons.xlsx')
-            output.multiple_comparisons.to_excel(mc_path, index=False)
-            print(f'Saved MultipleComparisons.xlsx to {out_dir}')
+            self._write_table(output.multiple_comparisons, out_dir, 'MultipleComparisons')
 
         if self.options.save_script:
             self._save_script(out_dir)
@@ -3616,14 +3598,11 @@ class Kbstat(CurveMixin):
         cr = output.correlation
         if cr is not None:
             if cr.correlation_table is not None:
-                self._write_corr_xlsx(cr.correlation_table, os.path.join(out_dir, 'Correlation.xlsx'), 'Correlation')
-                print(f'Saved Correlation.xlsx to {out_dir}')
+                self._write_corr(cr.correlation_table, out_dir, 'Correlation')
             if cr.partial_table is not None:
-                self._write_corr_xlsx(cr.partial_table, os.path.join(out_dir, 'PartialCorrelation.xlsx'), 'PartialCorrelation')
-                print(f'Saved PartialCorrelation.xlsx to {out_dir}')
+                self._write_corr(cr.partial_table, out_dir, 'PartialCorrelation')
             if cr.vif_table is not None:
-                self._write_corr_xlsx(cr.vif_table, os.path.join(out_dir, 'VIF.xlsx'), 'VIF', disp_vals=False)
-                print(f'Saved VIF.xlsx to {out_dir}')
+                self._write_corr(cr.vif_table, out_dir, 'VIF', disp_vals=False)
             for fig, stem in [(cr.fig_scatter, 'Correlation'), (cr.fig_table, 'CorrelationTable'),
                               (cr.fig_partial_scatter, 'PartialCorrelation'),
                               (cr.fig_partial_table, 'PartialCorrelationTable')]:
@@ -3659,7 +3638,7 @@ class Kbstat(CurveMixin):
             width = max(len(str(cell.value or '')) for cell in col_cells) * 0.85 + 2
             ws.column_dimensions[col_cells[0].column_letter].width = width
 
-    def _write_posthoc_xlsx(self, posthoc, path):
+    def _write_posthoc(self, posthoc, d, stem):
         ph_df = posthoc.to_pandas() if hasattr(posthoc, 'to_pandas') else posthoc
         ph_df = self._disp_cols(ph_df)
         # p-values keep the full double: rounded to 4 decimals, p = 5e-10 read
@@ -3670,15 +3649,62 @@ class Kbstat(CurveMixin):
                 continue
             if ph_df[col].dtype == float:
                 ph_df[col] = ph_df[col].round(3)
-        with pd.ExcelWriter(path, engine='openpyxl') as writer:
-            ph_df.to_excel(writer, index=False, sheet_name='Posthoc')
-            self._autofit_xlsx(writer, 'Posthoc')
+        self._write_table(ph_df, d, stem, sheet='Posthoc', autofit=True)
 
-    def _write_corr_xlsx(self, table, path, sheet, disp_vals=True):
+    def _write_corr(self, table, d, stem, disp_vals=True):
         out = self._disp_vals(self._disp_vals(table, 'var_1'), 'var_2') if disp_vals else table
-        with pd.ExcelWriter(path, engine='openpyxl') as writer:
-            out.to_excel(writer, index=False, sheet_name=sheet)
-            self._autofit_xlsx(writer, sheet)
+        self._write_table(out, d, stem, sheet=stem, autofit=True)
+
+    @staticmethod
+    def _table_formats(value):
+        """``options.table_out`` as a list: ['csv'], ['xlsx'] or ['csv', 'xlsx'].
+
+        Accepts a string ('csv', 'xlsx', 'csv, xlsx', 'both') or a list; empty
+        means the default, csv. Anything else raises rather than silently
+        writing no tables.
+        """
+        items = value if isinstance(value, (list, tuple)) else \
+            str(value if value is not None else '').replace(';', ',').split(',')
+        fmts = [str(s).strip().lower().lstrip('.') for s in items if str(s).strip()]
+        if 'both' in fmts:
+            fmts = ['csv', 'xlsx']
+        bad = [f for f in fmts if f not in ('csv', 'xlsx')]
+        if bad:
+            raise ValueError(f"table_out must be 'csv', 'xlsx' or both "
+                             f"('csv, xlsx') (got {value!r})")
+        return [f for f in ('csv', 'xlsx') if f in fmts] or ['csv']
+
+    def _table_file(self, stem):
+        """The file name a message should point to: ``<stem>.csv``, or .xlsx when only xlsx is written."""
+        fmts = self._table_formats(getattr(self.options, 'table_out', 'csv'))
+        return f"{stem}.{'csv' if 'csv' in fmts else 'xlsx'}"
+
+    def _write_table(self, table, d, stem, sheets=None, sheet='Sheet1', autofit=False):
+        """Write one result table as ``<stem>.csv`` and/or ``<stem>.xlsx`` (``table_out``).
+
+        csv is the default because it opens everywhere: JupyterLab shows a .csv
+        as a table but cannot open .xlsx at all ("not UTF-8 encoded"). A table
+        with several sheets (``sheets`` = [(name, table), ...]) is one workbook
+        as .xlsx and one ``<stem>_<sheet>.csv`` per sheet as csv.
+        """
+        fmts = self._table_formats(getattr(self.options, 'table_out', 'csv'))
+        parts = sheets if sheets is not None else [(None, table)]
+        parts = [(n, tb.to_pandas() if hasattr(tb, 'to_pandas') else tb) for n, tb in parts]
+        written = []
+        if 'csv' in fmts:
+            for name, tb in parts:
+                fn = f'{stem}_{self._safe_name(name)}.csv' if name else f'{stem}.csv'
+                tb.to_csv(os.path.join(d, fn), index=False)
+                written.append(fn)
+        if 'xlsx' in fmts:
+            with pd.ExcelWriter(os.path.join(d, f'{stem}.xlsx'), engine='openpyxl') as writer:
+                for name, tb in parts:
+                    sn = name or sheet
+                    tb.to_excel(writer, sheet_name=sn, index=False)
+                    if autofit:
+                        self._autofit_xlsx(writer, sn)
+            written.append(f'{stem}.xlsx')
+        print(f"Saved {', '.join(written)} to {d}")
 
     # Characters Windows forbids anywhere in a path component, plus the control
     # range. Applied on every platform, not only Windows: a level value like
@@ -5963,7 +5989,7 @@ class Kbstat(CurveMixin):
             "Their coefficients stay unbiased, but the standard errors are "
             "inflated by about sqrt(VIF) and the individual p-values of these "
             "terms should not be read as effects. The other terms are "
-            "unaffected unless they are collinear too. See VIF.xlsx.",
+            f"unaffected unless they are collinear too. See {self._table_file('VIF')}.",
             stacklevel=2)
 
     def _build_formula(self) -> str:
@@ -7209,7 +7235,7 @@ class Kbstat(CurveMixin):
                 lines += [
                     f'  Their omnibus p-values are additionally corrected across the {_n}',
                     f"  variables with y_correction='{self.options.y_correction}', one family per model",
-                    '  term. Those adjusted values are in MultipleComparisons.xlsx; the',
+                    f"  term. Those adjusted values are in {self._table_file('MultipleComparisons')}; the",
                     '  tables above show the within-model values.',
                     '',
                 ]

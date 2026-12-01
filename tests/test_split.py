@@ -110,10 +110,10 @@ def test_files_are_written_per_level():
     run(split='task', split_correction='FDR')
     for lvl in EFFECT:
         d = os.path.join(OUT, 'y', lvl)
-        assert os.path.isfile(os.path.join(d, 'Posthoc_cond.xlsx')), f'missing {d}/Posthoc_cond.xlsx'
-        assert os.path.isfile(os.path.join(d, 'Anova.xlsx')), f'missing {d}/Anova.xlsx'
-        assert 'pSplit' in pd.read_excel(os.path.join(d, 'Posthoc_cond.xlsx')).columns
-    sc = pd.read_excel(os.path.join(OUT, 'y', 'SplitCorrection.xlsx'))
+        assert os.path.isfile(os.path.join(d, 'Posthoc_cond.csv')), f'missing {d}/Posthoc_cond.csv'
+        assert os.path.isfile(os.path.join(d, 'Anova.csv')), f'missing {d}/Anova.csv'
+        assert 'pSplit' in pd.read_csv(os.path.join(d, 'Posthoc_cond.csv')).columns
+    sc = pd.read_csv(os.path.join(OUT, 'y', 'SplitCorrection.csv'))
     assert set(sc['kind']) == {'posthoc', 'anova'}, set(sc['kind'])
     assert set(sc['task']) == set(EFFECT), set(sc['task'])
 
@@ -122,7 +122,7 @@ def test_without_correction_nothing_is_added():
     k = run(split='task')
     assert all('pSplit' not in posthoc(r).columns for r in k.output.results)
     assert not k.output.split_corrections
-    assert not os.path.isfile(os.path.join(OUT, 'y', 'SplitCorrection.xlsx'))
+    assert not os.path.isfile(os.path.join(OUT, 'y', 'SplitCorrection.csv'))
 
 
 def test_split_correction_needs_split():

@@ -1,5 +1,15 @@
 # Changes
 
+## [1.59.0] - 2026-12-01
+
+### Features
+
+- New option `table_out`: result tables as `'csv'`, `'xlsx'` or both (`'csv, xlsx'`). A table with several sheets (`LevelProfile`, `Curve`) gives one `<table>_<sheet>.csv` per sheet.
+
+### Changes
+
+- Result tables (`Anova`, `Posthoc_<x>`, `Statistics`, …) are now written as .csv by default, so they open in JupyterLab, which cannot open .xlsx. Scripts that read the .xlsx files need updating, or set `table_out = 'xlsx'` (or `'csv, xlsx'`) to keep them.
+
 ## [1.58.2] - 2026-11-27
 
 ### Changes

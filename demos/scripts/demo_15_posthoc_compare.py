@@ -6,7 +6,7 @@ significance brackets — on the *first* x-variable only. `options.posthoc_compa
 lets you pick one or more factors to compare instead. Each listed factor is
 plotted as if it were the first variable (its levels on the x-axis, the others as
 facet panels), with its own significance brackets, and written to
-`DataPlots_<var>.*` and `Posthoc_<var>.xlsx`.
+`DataPlots_<var>.*` and `Posthoc_<var>.csv`.
 
 This demo reuses the two-way ToothGrowth model from Demo 3:
 
@@ -17,7 +17,7 @@ juice vs ascorbic acid) and `dose` (low/medium/high). Comparisons are per-cell
 (conditional): each factor's levels are compared within every cell of the other
 factor, so each facet panel gets its own brackets — e.g. medium-vs-high dose is
 highly significant under vitamin C but only marginally so under orange juice.
-Each `Posthoc_<var>.xlsx` also carries a marginal block (conditioning column set
+Each `Posthoc_<var>.csv` also carries a marginal block (conditioning column set
 to `any`) with the comparison averaged over the other factor — in the table only.
 
 Other settings: `posthoc_compare = 'auto'` (the default) compares just the first

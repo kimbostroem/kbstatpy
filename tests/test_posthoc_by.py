@@ -119,7 +119,7 @@ def test_emms_are_averaged_over_eyes():
 def test_files_and_plot_panels():
     k = run('group | limb')
     d = os.path.join(OUT, 'y')
-    assert os.path.isfile(os.path.join(d, 'Posthoc_group_by_limb.xlsx')), os.listdir(d)
+    assert os.path.isfile(os.path.join(d, 'Posthoc_group_by_limb.csv')), os.listdir(d)
     assert any(f.startswith('DataPlots_group_by_limb') for f in os.listdir(d)), os.listdir(d)
     fig = k.output.results[0].fig_data['group_by_limb']
     panels = [ax for ax in fig.axes if ax.get_visible() and ax.has_data()]

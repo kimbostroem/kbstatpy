@@ -255,6 +255,7 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `file_vars` | str | Columns read from the file names by a template: `'subject_{Subject}'` reads `subject_308.csv` as `Subject = 308`. Text outside the braces must appear literally, `'{*}'` skips a part, `/` covers folder levels. A name that does not match stops the run. See [Several input files](#several-input-files) |
 | `out_dir` | str | Output directory, resolved against `base_dir` (the working directory by default). Empty (default) displays results without writing anything, which suits notebooks |
 | `save_script` | bool | Default `True`. `save()` writes the code that created the options into `out_dir`: a script is copied under its own name, a notebook cell is written as `analysis.py` with the run call appended. Nothing is written where no source is recoverable (a REPL line, `exec()` of a string) |
+| `table_out` | str | Default `'csv'`. Format of the result tables (`Anova`, `Posthoc_<x>`, `Statistics`, …): `'csv'`, `'xlsx'`, or both (`'csv, xlsx'`). csv opens everywhere, also in JupyterLab, which cannot open `.xlsx`. A table with several sheets is one workbook as `.xlsx` and one `<table>_<sheet>.csv` per sheet as csv |
 | `base_dir` | str | Directory a relative `in_file`/`out_dir` resolves against. `''` (default) the working directory; `'script_dir'` (or `'auto'`) the calling script's folder; or any path. Absolute paths ignore it |
 | `demo_dir` | str | *(auto)* Absolute path to the bundled demo folder, for example inputs: `os.path.join(options.demo_dir, 'data/sleep.csv')` |
 | `formula` | str | Explicit Wilkinson formula. A complete alternative to `y`, `x`, `id` and `interaction` rather than an addition. `y` (or `Y`) on the left is a placeholder that `options.y` fills in, one model per entry; a real column name there fits that one outcome (see below). **`^` on a single numeric variable is a power, unlike R**: `z^2` fits z + z², see [Curved covariates](#curved-covariates-powers-and-functions) |
@@ -291,13 +292,13 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `remove_outliers_postfit` | bool | Default `False`. Exclude outliers after fitting, by Pearson residual, then refit. Combines with the prefit rule |
 | `posthoc_method` | str | Default `'emm'` (emmeans) |
 | `effect_labels` | str | Default `'cohen'`. Verbal effect size labels: `'cohen'` uses Cohen's values as lower thresholds (negligible, small, medium, large); `'centred'` gives seven bins centred on them (very small … very large), the scheme up to 1.48. See [Effect-size labels](STATISTICAL_NOTES.md#effect-size-labels) |
-| `alpha` | float | Default `0.05`. Significance level: a p at or above it is `n.s.`, and it sets the plot brackets, the trend lines and the curve thresholds (`curve`). Every confidence interval is at 1 − `alpha` (90 % at 0.10), so an unadjusted CI excludes the null exactly when the test is significant; the `Statistics.xlsx` columns are named by the level (`mean_CI90_*`) |
+| `alpha` | float | Default `0.05`. Significance level: a p at or above it is `n.s.`, and it sets the plot brackets, the trend lines and the curve thresholds (`curve`). Every confidence interval is at 1 − `alpha` (90 % at 0.10), so an unadjusted CI excludes the null exactly when the test is significant; the `Statistics.csv` columns are named by the level (`mean_CI90_*`) |
 | `alpha_stars` | str | Default `'cut'`. What the stars mean when `alpha` is not 0.05: `'cut'` keeps the usual levels (`***` .001, `**` .01, `*` .05) but calls a p at or above `alpha` `n.s.`, and marks a p between .05 and a larger `alpha` with `+`; `'scale'` moves the levels with `alpha` (`*` alpha, `**` alpha/5, `***` alpha/50); `'keep'` uses the usual levels whatever `alpha` is, so a `*` may then not be significant |
 | `posthoc_correction` | str | Default `'holm'`. P-value correction within a model: `'bonferroni'`, `'fdr'`, `'tukey'`, … |
 | `posthoc_family` | str | Default `'cell'`. What the correction spans: `'cell'` each cell separately, `'pooled'` all cells as one family, `'cross'` within each cell then across. See [What counts as a family](STATISTICAL_NOTES.md#what-counts-as-a-family-posthoc_family) |
-| `posthoc_compare` | str | Default `'auto'` (the first x-variable). Which factor(s) get pairwise comparisons, comma-separated; `''` or `'none'` turns them off. Comparisons are per cell, see [Comparing any factor](STATISTICAL_NOTES.md#comparing-any-factor-per-cell-demo-15). `'group | limb'` compares group within each level of limb only, averaged over the other factors, written to `Posthoc_group_by_limb.xlsx` |
+| `posthoc_compare` | str | Default `'auto'` (the first x-variable). Which factor(s) get pairwise comparisons, comma-separated; `''` or `'none'` turns them off. Comparisons are per cell, see [Comparing any factor](STATISTICAL_NOTES.md#comparing-any-factor-per-cell-demo-15). `'group | limb'` compares group within each level of limb only, averaged over the other factors, written to `Posthoc_group_by_limb.csv` |
 | `profile_across` | str | Name one ordered factor to profile the factors interacting with it across its levels, see [Level-wise profile analysis](#level-wise-profile-analysis) |
-| `ordered` | list / str | Default `''` (off). Categorical variables with ordered levels (dose steps, sets, age bands), in `x` or as categorical covariates. The model is unchanged; the variable's k−1 df are also split into linear, quadratic and cubic trend components plus a joint test beyond, marginal and, when it interacts, per cell. Positions come from numeric labels, otherwise `x_order` is required. Writes `Trend_<variable>.xlsx`, see [Ordered factors](#ordered-factors-trend-components) |
+| `ordered` | list / str | Default `''` (off). Categorical variables with ordered levels (dose steps, sets, age bands), in `x` or as categorical covariates. The model is unchanged; the variable's k−1 df are also split into linear, quadratic and cubic trend components plus a joint test beyond, marginal and, when it interacts, per cell. Positions come from numeric labels, otherwise `x_order` is required. Writes `Trend_<variable>.csv`, see [Ordered factors](#ordered-factors-trend-components) |
 | `y_correction` | str | Default `'none'`. Correction across the dependent variables of a multi-y run: `'bonferroni'`, `'holm'`, `'FDR'`, `'FDR_correlated'`. See [Family-wise correction](STATISTICAL_NOTES.md#family-wise-correction-across-dependent-variables-demo-13) |
 | `split` | str | Default `''` (off). Fit the same model separately for each level of this column, e.g. one model per task; results go to `<out_dir>/<y>/<level>/`. Level order follows `x_order[split]` if given. See [One model per level](#one-model-per-level-split) |
 | `split_correction` | str | Default `'none'`. Correct each post-hoc contrast, and each ANOVA term, across the levels of `split`: `'bonferroni'`, `'holm'`, `'FDR'`, `'FDR_correlated'`. Applied to `pCorr`; gives the column `pSplit`, which then drives `significance` and the plot brackets. See [Correction across split levels](STATISTICAL_NOTES.md#correction-across-split-levels) |
@@ -331,7 +332,7 @@ options.x_order = 'fitness: low, medium, high' # non-numeric labels need their o
 
 The k−1 degrees of freedom of the factor are split into orthogonal polynomial contrasts on the EMMs: **linear**, **quadratic** and **cubic**, each a focused 1-df test, and one **joint test beyond the cubic** when there are more than four levels. A focused test can be significant where the omnibus F, spread over all k−1 df, is not. The linear estimate is the change per unit of the labels (per step when the positions are ranks); the higher components are in contrast units and are read by their tests. The model, the ANOVA and the post-hoc comparisons do not change.
 
-When the factor interacts with another categorical predictor, the trend is also reported within each of its levels, since the marginal trend averages over a pattern that may differ between them. A categorical covariate can be ordered too and gets the trend table only, like its other output. A numeric covariate is refused with a pointer to `z^2`, which gives a curve in a variable that has an order already. Results go to `Summary.txt` and `Trend_<variable>.xlsx`; see [Trend components](STATISTICAL_NOTES.md#trend-components-of-an-ordered-factor).
+When the factor interacts with another categorical predictor, the trend is also reported within each of its levels, since the marginal trend averages over a pattern that may differ between them. A categorical covariate can be ordered too and gets the trend table only, like its other output. A numeric covariate is refused with a pointer to `z^2`, which gives a curve in a variable that has an order already. Results go to `Summary.txt` and `Trend_<variable>.csv`; see [Trend components](STATISTICAL_NOTES.md#trend-components-of-an-ordered-factor).
 
 #### Curved covariates: powers and functions
 
@@ -349,7 +350,7 @@ options.formula   = 'power ~ sex + cadence^2 + (1 | subject)'
 | `I(z^2)` | Exactly z², raw, nothing added: R's "as is", for a vertex that really is at zero |
 | `log(z)`, `log10`, `log2`, `exp`, `sqrt`, `abs`, `z^0.5`, `1/z` | The transform of the raw values, then scaled like any covariate. Values outside the domain (log of 0) raise and name the column |
 
-Centring changes no fit, no prediction and not the test of the highest power; it makes the lower terms slopes at the mean of z rather than at z = 0, and removes most of their collinearity. Each term is its own column, labelled as written in `Anova.xlsx` and `Summary.txt`; `Summary.txt` lists how each was built and, for a formula, both the formula as written and the one passed to R. See [Polynomial covariates](STATISTICAL_NOTES.md#polynomial-covariates-centring-and-lower-order-terms).
+Centring changes no fit, no prediction and not the test of the highest power; it makes the lower terms slopes at the mean of z rather than at z = 0, and removes most of their collinearity. Each term is its own column, labelled as written in `Anova.csv` and `Summary.txt`; `Summary.txt` lists how each was built and, for a formula, both the formula as written and the one passed to R. See [Polynomial covariates](STATISTICAL_NOTES.md#polynomial-covariates-centring-and-lower-order-terms).
 
 **In a formula, `^` here departs from R**, and kbstatpy warns when it reads one as a power. R reads `z^2` as z crossed with itself, which is z: the square silently disappears. Since that reading is a no-op, nothing meaningful is lost; `(a + b)^2`, the crossing that means something, keeps its R meaning. A formula copied from kbstatpy into R must use the version `Summary.txt` reports as passed to R. A power inside an interaction (`group * z^2`) and R's `poly()` are refused with a message; powers apply to covariates only, since a factor's levels already allow any pattern of means.
 
@@ -431,7 +432,7 @@ Per-y constraints cannot be combined with `correlation`, which uses one set of r
 
 Results are saved into per-variable subdirectories under `out_dir`. A shared correlation analysis (if `options.correlation` is set) runs once after all models have been fitted.
 
-To correct for multiple comparisons across these dependent variables, set `options.y_correction` (`'bonferroni'`, `'holm'`, `'FDR'`, or `'FDR_correlated'`). Each model term is treated as its own family — e.g. the `Role` p-values across all DVs are adjusted together, the `Age` p-values separately, and so on — and the raw and adjusted p-values are written to `MultipleComparisons.xlsx` in `out_dir`. This corrects across dependent variables. When the family is instead the same test repeated on separate subsets of the data (e.g. one model per task), use `split` with `split_correction`, below.
+To correct for multiple comparisons across these dependent variables, set `options.y_correction` (`'bonferroni'`, `'holm'`, `'FDR'`, or `'FDR_correlated'`). Each model term is treated as its own family — e.g. the `Role` p-values across all DVs are adjusted together, the `Age` p-values separately, and so on — and the raw and adjusted p-values are written to `MultipleComparisons.csv` in `out_dir`. This corrects across dependent variables. When the family is instead the same test repeated on separate subsets of the data (e.g. one model per task), use `split` with `split_correction`, below.
 
 ### One model per level: `split`
 
@@ -446,7 +447,7 @@ options.split_correction   = 'FDR'   # each contrast corrected across the tasks
 options.posthoc_correction = 'none'  # correct across the tasks only
 ```
 
-With `split_correction` set, the same post-hoc contrast in every level (same compared levels, same conditioning cell) forms one family and is adjusted together, and so is every ANOVA term. The adjusted value is the column `pSplit` of each `Posthoc_<factor>.xlsx`; the `significance` column and the brackets of the data plots follow it, so a contrast that is significant in one task alone but not after the correction gets no bracket. All values are also collected in `<out_dir>/<y>/SplitCorrection.xlsx`. The correction is applied to `pCorr`, i.e. after the within-model `posthoc_correction`; with `posthoc_correction = 'none'` it corrects across the levels only. See [Correction across split levels](STATISTICAL_NOTES.md#correction-across-split-levels).
+With `split_correction` set, the same post-hoc contrast in every level (same compared levels, same conditioning cell) forms one family and is adjusted together, and so is every ANOVA term. The adjusted value is the column `pSplit` of each `Posthoc_<factor>.csv`; the `significance` column and the brackets of the data plots follow it, so a contrast that is significant in one task alone but not after the correction gets no bracket. All values are also collected in `<out_dir>/<y>/SplitCorrection.csv`. The correction is applied to `pCorr`, i.e. after the within-model `posthoc_correction`; with `posthoc_correction = 'none'` it corrects across the levels only. See [Correction across split levels](STATISTICAL_NOTES.md#correction-across-split-levels).
 
 ---
 
@@ -473,12 +474,12 @@ options.correlation = 'hp, wt'   # variables must be numeric
 This produces:
 - **`Correlation.png/.pdf`** — scatter plot grid (one panel per unique pair) with regression line and r/p annotation
 - **`CorrelationTable.png/.pdf`** — colour-coded lower-triangle table (red = positive, blue = negative; significant pairs coloured, non-significant shown as `n.s.`)
-- **`Correlation.xlsx`** — full pairwise table with r, p, significance stars, and Cohen's r label
+- **`Correlation.csv`** — full pairwise table with r, p, significance stars, and Cohen's r label
 
 When three or more variables are correlated, partial correlations are also produced (residuals after regressing out all other variables):
 - **`PartialCorrelation.png/.pdf`** — scatter grid of residuals
 - **`PartialCorrelationTable.png/.pdf`** — colour-coded lower-triangle table for partial r
-- **`PartialCorrelation.xlsx`** — partial r, p, significance, and Cohen's r label
+- **`PartialCorrelation.csv`** — partial r, p, significance, and Cohen's r label
 
 VIF is computed for every model with two or more numeric covariates, independently of this analysis (see below).
 
@@ -528,7 +529,7 @@ so collinearity and sample size enter it together: a large VIF matters less when
   Step_Width             1.1   1.1x    578     578  OK          within Subject
 ```
 
-Every predictor is listed, in `Summary.txt` and in **`VIF.xlsx`** beside the model's other tables, worst first — a value below the flag is information too, and the table's absence would otherwise be ambiguous. The diagnostics figure, which has no room for a table, names only the flagged terms and the worst of them. A term at 10 or above also raises a warning.
+Every predictor is listed, in `Summary.txt` and in **`VIF.csv`** beside the model's other tables, worst first — a value below the flag is information too, and the table's absence would otherwise be ambiguous. The diagnostics figure, which has no room for a table, names only the flagged terms and the worst of them. A term at 10 or above also raises a warning.
 
 ---
 
@@ -571,8 +572,9 @@ cases warn. This produces:
 
 - **`LevelProfile.pdf/.png`** — the profile plot: response EMMs across B, one line
   per level of the profiled factor, with 95 % CI error bars.
-- **`LevelProfile.xlsx`** — a `Trend` sheet (linear-trend and factor-omnibus tests)
-  plus a `Profile_<factor>` sheet per interacting factor (the per-level contrasts).
+- **`LevelProfile_Trend.csv`** — the linear-trend and factor-omnibus tests, plus
+  **`LevelProfile_Profile_<factor>.csv`** per interacting factor (the per-level contrasts);
+  with `table_out = 'xlsx'` one workbook `LevelProfile.xlsx` with these as sheets.
 
 See `demos/scripts/demo_16_profile.py` for a worked example (the OJ-vs-VC advantage
 in `ToothGrowth` attenuating monotonically across dose).
@@ -593,7 +595,7 @@ options.curve = 'Phase = (KA_0 : KA_100)'  # the same, naming the column it crea
 - **Long data**: one row per curve and point. Each curve must have every point once. Repeated trials need no trial column: the k-th row of a subject and condition at a point belongs to its k-th curve, so keep the rows of a trial in a consistent order.
 - The points must be **equally spaced** (resample to a common grid first), and `y` complete.
 - **Post-hoc**: the pairs of the compared factor, within each cell of the other factors, as in the ordinary post-hoc; each is a two-sided t curve, tested at the Šidák level of `alpha` over all comparison curves.
-- **Output**: `Summary.txt` (smoothness, thresholds, clusters per term and comparison), `Curve.xlsx` (sheets `Clusters`, `Points`, `Means`), `CurveSPM` (the statistic curves with thresholds and clusters) and `CurveMeans` (estimated mean curves with bands at 1 − `alpha`, 95 % by default, the clusters of each comparison marked under them).
+- **Output**: `Summary.txt` (smoothness, thresholds, clusters per term and comparison), `Curve_Clusters.csv`, `Curve_Points.csv`, `Curve_Means.csv` (sheets of one `Curve.xlsx` with `table_out = 'xlsx'`), `CurveSPM` (the statistic curves with thresholds and clusters) and `CurveMeans` (estimated mean curves with bands at 1 − `alpha`, 95 % by default, the clusters of each comparison marked under them).
 - **Not yet**: non-normal distributions (random field theory needs Gaussian residual curves), `y_transform`, `split`, outlier removal and explicit `formula`s stop with a message.
 
 See [Curves: SPM1D](STATISTICAL_NOTES.md#curves-spm1d-demo-21) for the method and Demo 21 for an example.
@@ -602,13 +604,13 @@ See [Curves: SPM1D](STATISTICAL_NOTES.md#curves-spm1d-demo-21) for the method an
 
 ## Output files
 
-All files are written into a per-variable subdirectory of `out_dir` (named after the dependent variable):
+All files are written into a per-variable subdirectory of `out_dir` (named after the dependent variable). Tables are `.csv` by default, `.xlsx` with `table_out = 'xlsx'` (or both); the names below are the csv ones. A table with several sheets (`LevelProfile`, `Curve`) gives one `<table>_<sheet>.csv` per sheet:
 
 | File | Contents |
 |---|---|
-| `Anova.xlsx` | Type III ANOVA table with F, df, p, partial η², effect size label. For an intercept-only model, one row: the test of the mean (F = t²) with its Cohen's d |
-| `Posthoc.xlsx` | Pairwise EMM comparisons: response-scale means and CIs, difference with its 95% CI (`diffCI`; a ratio with `ratioCI` under a log or logit link), t/z, p (raw + corrected), SMD (Cohen's d against the total SD of y), effect size label |
-| `Statistics.xlsx` | Descriptive statistics per group: N, raw mean with its 95% CI (`mean_CI95_*`), SD, SE, median, IQR, and the EMM with its model-based 95% CI (`emm_CI95_*`). With another `alpha`, the CIs are at 1 − `alpha` and the columns named accordingly (`mean_CI90_*`) |
+| `Anova.csv` | Type III ANOVA table with F, df, p, partial η², effect size label. For an intercept-only model, one row: the test of the mean (F = t²) with its Cohen's d |
+| `Posthoc.csv` | Pairwise EMM comparisons: response-scale means and CIs, difference with its 95% CI (`diffCI`; a ratio with `ratioCI` under a log or logit link), t/z, p (raw + corrected), SMD (Cohen's d against the total SD of y), effect size label |
+| `Statistics.csv` | Descriptive statistics per group: N, raw mean with its 95% CI (`mean_CI95_*`), SD, SE, median, IQR, and the EMM with its model-based 95% CI (`emm_CI95_*`). With another `alpha`, the CIs are at 1 − `alpha` and the columns named accordingly (`mean_CI90_*`) |
 | `Data.csv` | Copy of the input data as loaded and filtered. With `scale_covariates` on, each scaled covariate appears beside its original as `<name>_scaled` |
 | `Summary.txt` | Human-readable summary: formula, fit stats, ANOVA, post-hoc, and explanatory notes. For a normal mixed model also the variance components and, where the random part is intercepts only, the ICC, named ICC(1,1), ICC(2,1) or ICC(3,1) to fit the model ([ICC forms](STATISTICAL_NOTES.md#intercept-only-models-the-mean-and-the-icc)) |
 | `DataPlots.pdf/.png/.html` | Data plots with model 95 % CI bar, EMM marker, and significance brackets. Style depends on `plot_style`: violin + jitter scatter (default for continuous outcomes), or observed mean/proportion bars (default for binary outcomes). `show_emm_lines` extends each group's EMM across the panel as a reference line, and `show_group_size` labels each group with its observation count. The `.html` version is interactive: hover over any data point to see its observation index, group, and value; hover over an EMM dot to see the marginal mean. A single plot shows at most three factors (x-axis, column facets, row facets); with a 4th (or further) fixed-effect factor the plot is split into one file per level-combination of the extra factor(s), named `DataPlots_<level>` (e.g. `DataPlots_male`, `DataPlots_female`) |
@@ -616,23 +618,23 @@ All files are written into a per-variable subdirectory of `out_dir` (named after
 | `<script>.py` / `analysis.py` | The code that created the options (`save_script`), in `out_dir` itself: the script under its own name, or the notebook cell as `analysis.py` with the run call appended, so the folder can be rerun |
 | `Correlation.pdf/.png` | Scatter plot grid for `options.correlation` variables |
 | `CorrelationTable.pdf/.png` | Colour-coded lower-triangle correlation table; `n.s.` on non-significant pairs |
-| `Correlation.xlsx` | Pairwise Pearson r, p, significance, and Cohen's r label |
+| `Correlation.csv` | Pairwise Pearson r, p, significance, and Cohen's r label |
 | `PartialCorrelation.pdf/.png` | Scatter grid of residual-based partial correlations (3+ variables only) |
 | `PartialCorrelationTable.pdf/.png` | Colour-coded lower-triangle table for partial correlations |
-| `PartialCorrelation.xlsx` | Partial r, p, significance, and Cohen's r label |
-| `VIF.xlsx` | Variance Inflation Factors for the numeric predictors, with the sample size and the number of independent units beside each |
-| `Trend_<variable>.xlsx` | Trend components of an `ordered` variable: cell (`all`, or the level of an interacting factor), component, estimate, SE, CI, df, t/z or F, p |
+| `PartialCorrelation.csv` | Partial r, p, significance, and Cohen's r label |
+| `VIF.csv` | Variance Inflation Factors for the numeric predictors, with the sample size and the number of independent units beside each |
+| `Trend_<variable>.csv` | Trend components of an `ordered` variable: cell (`all`, or the level of an interacting factor), component, estimate, SE, CI, df, t/z or F, p |
 | `LevelProfile.pdf/.png` | Profile plot for `profile_across`: response EMMs across the ordered factor, one line per level of the profiled factor, with 95 % CI error bars |
-| `LevelProfile.xlsx` | Level-wise profile tables (when `profile_across` is set): a `Trend` sheet (linear-trend + factor-omnibus interaction tests) and a `Profile_<factor>` sheet of per-level contrasts per interacting factor |
-| `MultipleComparisons.xlsx` | Across-y multiple-comparison correction (when `y_correction` is set and `y` has >1 component): per term, the raw and adjusted p-values for every dependent variable |
-| `Curve.xlsx` | Curve analysis (`curve`): sheet `Clusters` (every cluster of every term and comparison: from, to, peak, threshold, p, which level is higher), `Points` (the F or t of every test at every point), `Means` (estimated means with their CI at 1 − `alpha` at every point) |
+| `LevelProfile_<sheet>.csv` | Level-wise profile tables (when `profile_across` is set): `LevelProfile_Trend.csv` (linear-trend + factor-omnibus interaction tests) and `LevelProfile_Profile_<factor>.csv` of per-level contrasts per interacting factor |
+| `MultipleComparisons.csv` | Across-y multiple-comparison correction (when `y_correction` is set and `y` has >1 component): per term, the raw and adjusted p-values for every dependent variable |
+| `Curve_<sheet>.csv` | Curve analysis (`curve`): `Curve_Clusters.csv` (every cluster of every term and comparison: from, to, peak, threshold, p, which level is higher), `Curve_Points.csv` (the F or t of every test at every point), `Curve_Means.csv` (estimated means with their CI at 1 − `alpha` at every point) |
 | `CurveSPM.pdf/.png` | Curve analysis: the F curve of each term and the t curve of each comparison, with the threshold dashed and the clusters shaded |
 | `CurveMeans.pdf/.png` | Curve analysis: estimated mean curves with bands at 1 − `alpha` (95 % by default), one panel per cell of the other factors, the clusters of each comparison as bars below |
-| `SplitCorrection.xlsx` | Across-level correction (when `split_correction` is set): per dependent variable, every post-hoc contrast and ANOVA term in every level of `split`, with `p`, `pCorr` and `pSplit`. Written to `<out_dir>/<y>/` |
+| `SplitCorrection.csv` | Across-level correction (when `split_correction` is set): per dependent variable, every post-hoc contrast and ANOVA term in every level of `split`, with `p`, `pCorr` and `pSplit`. Written to `<out_dir>/<y>/` |
 
 The effect size labels use Cohen's small, medium and large values as lower thresholds (`negligible`, `small`, `medium`, `large`); `effect_labels = 'centred'` gives the seven bins centred on them that kbstatpy used up to 1.48. `Summary.txt` lists the ranges for the measures it uses; both tables are in [Effect-size labels](STATISTICAL_NOTES.md#effect-size-labels).
 
-`Anova.xlsx`, `Posthoc.xlsx`, `Statistics.xlsx`, `Data.csv`, `Summary.txt`, `DataPlots`, and `Diagnostics` are written into a per-variable subdirectory of `out_dir` (named after the dependent variable), for single- and multi-y runs alike; with `split`, into one further subdirectory per level (`<out_dir>/<y>/<level>/`). Shared outputs that span all dependent variables — correlation results and `MultipleComparisons.xlsx` — are written to `out_dir` directly.
+`Anova.csv`, `Posthoc.csv`, `Statistics.csv`, `Data.csv`, `Summary.txt`, `DataPlots`, and `Diagnostics` are written into a per-variable subdirectory of `out_dir` (named after the dependent variable), for single- and multi-y runs alike; with `split`, into one further subdirectory per level (`<out_dir>/<y>/<level>/`). Shared outputs that span all dependent variables — correlation results and `MultipleComparisons.csv` — are written to `out_dir` directly.
 
 ---
 
