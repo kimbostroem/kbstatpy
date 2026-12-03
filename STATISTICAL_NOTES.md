@@ -491,6 +491,8 @@ All non-Gaussian GLMMs are fitted with `glmmTMB`, not `lme4::glmer`. This matter
 
 `glmmTMB` estimates the dispersion as an **explicit parameter** and computes the covariance from a proper (automatic-differentiation) Hessian, so the standard errors are correct and the Wald omnibus, the post-hoc comparisons, and the EMM confidence intervals are all reliable **and mutually coherent** (the omnibus and the pairwise tests agree). It supports every family kbstatpy exposes (binomial, Poisson, Gamma, inverse Gaussian) and handles random slopes natively. For binomial and Poisson the two engines agree (no dispersion to misestimate); the switch is what makes the continuous-dispersion families trustworthy. Gaussian LMMs are unaffected — they continue to use `lmer`/`lmerTest` so the Kenward-Roger / Satterthwaite degrees of freedom above are preserved.
 
+**Non-convergence.** When glmmTMB's optimizer stops without converging, or its Hessian is not positive definite, the standard errors and every test built on them cannot be trusted. Since 1.59.2 `Summary.txt` then opens, right after the formula, with `WARNING: THE MODEL DID NOT CONVERGE` and the reason; before, only a console warning said so. A common cause is a dispersion formula that the data cannot support, such as `dispersion` by condition with one value per subject and condition: one condition's spread collapses to zero and the random intercept fits its values exactly.
+
 ### Post-hoc comparisons: `emmeans`
 
 Post-hoc pairwise comparisons are computed via R's `emmeans` package (estimated marginal means). This correctly averages over the random-effects structure and accounts for unbalanced designs.
@@ -804,6 +806,8 @@ options.constraints = 'Year > 1950 & GNP < 500'      # combined condition
 
 Supported operators: `==` `!=` `<` `>` `<=` `>=`; combine with `&` (and) / `|` (or).
 
+The filter sees each column as it is in the file. A factor coded by numbers (condition 1, 2, 3) is compared as a number, `code != 2`, although kbstatpy passes its levels to R as text; a level changed by `rename` is compared by its new name, quoted. A comparison with a literal of the wrong kind, `code != "2"` on numbers or `group == 1` on text, is never true, so it would keep every row or none without an error from pandas. kbstatpy stops with a message instead. Before 1.59.2 the filter saw the factor's text and `code != 2` silently kept every row.
+
 In a multi-y run a list gives each dependent variable its own filter, matched by position; `''` means no filter. Each model is then fitted to its own rows, and `y_correction` combines p-values from samples that differ in size.
 
 When a categorical column is filtered, kbstatpy removes the excluded level from the column's `Categorical` dtype (via `cat.remove_unused_categories()`). This prevents the excluded level from appearing as a phantom tick on plot axes or as a spurious empty group in post-hoc tables.
@@ -824,7 +828,7 @@ When a categorical column is filtered, kbstatpy removes the excluded level from 
    ```
    The internal column name is unchanged; only the display output is affected.
 
-Both can be combined in the same string. The separator between variables is `;`; a `->` without a preceding `:` signals a variable label; a `variable: old -> new` signals a level rename. Numbers in level names are preserved as-is.
+Both can be combined in the same string. The separator between variables is `;`; a `->` without a preceding `:` signals a variable label; a `variable: old -> new` signals a level rename. Several levels of one variable go in one entry, `'g: 0 -> Young, 1 -> Old'`, or in several, `'g: 0 -> Young; g: 1 -> Old'`, which are merged (before 1.59.2 only the last was kept). Numbers in level names are preserved as-is.
 
 Display labels propagate to child `Kbstat` instances in multi-y runs, so a single `rename` entry in the parent covers all per-variable subdirectory outputs.
 

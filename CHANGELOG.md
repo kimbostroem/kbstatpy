@@ -1,5 +1,18 @@
 # Changes
 
+## [1.59.2] - 2026-12-03
+
+### Bugs
+
+- `constraints` on a factor coded by numbers (`code != 2`) dropped no rows, silently. It now filters as written. A literal of the wrong kind (`code != "2"` on numbers, `group == 1` on text) stops the run instead of filtering nothing. Rerun analyses that filtered numeric factor codes.
+- `rename` with the same variable twice (`'g: 0 -> Young; g: 1 -> Old'`) applied only the last entry. Both are now applied.
+- A glmmTMB fit that did not converge, or whose Hessian is not positive definite, was reported only on the console. `Summary.txt` now opens with a warning after the formula.
+- `install_jupyterhub.sh` failed its TMB check on the hub ("Empty package name"). The check now reads R correctly and skips with a note if it cannot.
+
+### Changes
+
+- `Summary.txt` is back in its original order: model information and fit statistics first, then the ANOVA and the post-hoc comparisons.
+
 ## [1.59.1] - 2026-12-01
 
 ### Changes

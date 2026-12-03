@@ -192,19 +192,17 @@ def test_the_marker_note_stays_away_when_nothing_is_confounded():
         'a complete design must not carry the note'
 
 
-def test_interaction_structure_stays_with_the_model_information():
-    """It describes the model, so it belongs with MODEL INFORMATION. Since 1.59.1
-    the results come first (students did not find the ANOVA behind 30-odd lines
-    of model details), so both sit below the results, and the marker note must
-    point at the structure as 'below', not 'above' as it did."""
+def test_interaction_structure_precedes_the_results():
+    """It describes the model, so it belongs with MODEL INFORMATION, before the
+    results -- and the marker note points at it as being 'above'. (1.59.1 put
+    the results first; 1.59.2 restored this order.)"""
     txt = fit(GAP_3x3, 'auto', steps=('fit', 'anova', 'posthoc'))._summary_text()
-    # The headings, not the words: the marker note mentions INTERACTION STRUCTURE
-    # in its text, and that text now comes first.
+    # The headings, not the words: the marker note mentions INTERACTION STRUCTURE.
     head = lambda h: txt.index(h + '\n' + '-' * len(h))
-    assert head('ANOVA (Type III)') < head('MODEL INFORMATION') \
-        < head('INTERACTION STRUCTURE'), 'results first, then the model and its structure'
+    assert head('MODEL INFORMATION') < head('INTERACTION STRUCTURE') \
+        < head('ANOVA (Type III)'), 'structure must come before the results'
     if 'estimability markers' in txt:
-        assert 'INTERACTION STRUCTURE below' in txt, 'the marker note points the wrong way'
+        assert 'INTERACTION STRUCTURE above' in txt, 'the marker note points the wrong way'
 
 
 def test_explicit_spellings_are_untouched():

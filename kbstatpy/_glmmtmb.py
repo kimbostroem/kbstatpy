@@ -228,15 +228,36 @@ class GlmmTMB:
             return False
 
     def _check_convergence(self):
-        """Warn if glmmTMB did not converge cleanly (so unreliable fits surface)."""
+        """Note and warn if glmmTMB did not converge cleanly.
+
+        The note (``convergence_problem``) goes into Summary.txt: a warning on
+        the console alone was missed, and the summary of a fit that had not
+        converged read like any other.
+        """
+        problems = []
         try:
             code = int(ro.r(f'{_R_MODEL}$fit$convergence')[0])
         except Exception:
             code = 0
         if code != 0:
+            try:
+                msg = str(ro.r(f'{_R_MODEL}$fit$message')[0])
+            except Exception:
+                msg = ''
+            problems.append(f'the optimizer stopped without converging (code {code}'
+                            + (f', {msg}' if msg else '') + ')')
+        try:
+            pd_hess = bool(ro.r(f'{_R_MODEL}$sdr$pdHess')[0])
+        except Exception:
+            pd_hess = True
+        if not pd_hess:
+            problems.append('the Hessian is not positive definite, so standard '
+                            'errors and tests are not valid')
+        self.convergence_problem = '; '.join(problems) or None
+        if problems:
             warnings.warn(
-                f'glmmTMB reported non-convergence (code {code}); '
-                f'results for this fit may be unreliable.', stacklevel=2)
+                f'glmmTMB: {self.convergence_problem}. Results for this fit may be '
+                f'unreliable.', stacklevel=2)
 
     def _extract_coefs(self):
         ro.r(f'''

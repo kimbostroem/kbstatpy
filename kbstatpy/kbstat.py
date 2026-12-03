@@ -1,6 +1,7 @@
 import copy
 import os
 import re
+import textwrap
 import warnings
 import numpy as np
 import pandas as pd
@@ -971,7 +972,9 @@ class Kbstat(CurveMixin):
                         if '->' in pair:
                             orig, renamed = pair.split('->', 1)
                             mapping[orig.strip()] = renamed.strip()
-                    level_renames[var.strip()] = mapping
+                    # Merged, not replaced: 'g: 0 -> Young; g: 1 -> Old' kept only
+                    # the last entry, and level 0 stayed unrenamed without a word.
+                    level_renames.setdefault(var.strip(), {}).update(mapping)
                 elif '->' in part:
                     # Variable display rename
                     orig, renamed = part.split('->', 1)
@@ -6827,10 +6830,19 @@ class Kbstat(CurveMixin):
             lines.append(f'  as written: {self._formula_with_y(_written, self.options.y)}')
         lines += self._offset_note()
         lines.append('')
-        # The results (ANOVA, post-hoc) are moved up to here at the end: they are
-        # what a reader opens the file for, and behind 30-odd lines of model
-        # information students did not find them. The marks below cut the blocks.
-        _i_info = len(lines)
+
+        # --- Non-convergence, first: everything below rests on the fit ---
+        _conv = getattr(getattr(self, 'model', None), 'convergence_problem', None)
+        if _conv:
+            head = 'WARNING: THE MODEL DID NOT CONVERGE'
+            lines += [head, '-' * len(head)]
+            lines += textwrap.wrap(
+                f'glmmTMB: {_conv}. The estimates, tests and post-hoc comparisons '
+                'below may be wrong. Simplify the model (fewer terms, no '
+                'dispersion formula, a diagonal random-effect structure) or check '
+                'the data for values the distribution cannot take.', 70,
+                initial_indent='  ', subsequent_indent='  ')
+            lines.append('')
 
         # --- Model information ---
         n_obs = self._n_obs_label()
@@ -6964,7 +6976,6 @@ class Kbstat(CurveMixin):
             lines += ['FIXED EFFECTS', '-------------', coef_df.to_string(), '']
 
         # --- ANOVA table ---
-        _i_anova = len(lines)
         if self.anova_table is not None and self.intercept_test is not None:
             lines += self._intercept_test_lines()
         elif self.anova_table is not None:
@@ -7007,7 +7018,7 @@ class Kbstat(CurveMixin):
                     '',
                     'Both come from emmeans::joint_tests. Neither is an error, and neither',
                     'means the model is wrong -- they are the design telling you which',
-                    'questions it can answer. INTERACTION STRUCTURE below, when present,',
+                    'questions it can answer. INTERACTION STRUCTURE above, when present,',
                     'names the cells that are empty.',
                     '',
                 ]
@@ -7051,7 +7062,6 @@ class Kbstat(CurveMixin):
                         '',
                     ]
 
-        _i_var = len(lines)
         lines += self._variance_component_lines()
 
         # --- Model-structure comparison (opt-in) ---
@@ -7074,7 +7084,6 @@ class Kbstat(CurveMixin):
             lines += ['']
 
         # --- Post-hoc ---
-        _i_ph = len(lines)
         if self.posthoc_table is not None:
             ph = self.posthoc_table
             if hasattr(ph, 'to_pandas'):
@@ -7130,12 +7139,6 @@ class Kbstat(CurveMixin):
                     'are unaffected.',
                     '',
                 ]
-
-        _i_ph_end = len(lines)
-        # Results first: ANOVA and post-hoc right after the formula, then the
-        # model information, fit statistics, variance components and comparison.
-        lines = (lines[:_i_info] + lines[_i_anova:_i_var] + lines[_i_ph:_i_ph_end]
-                 + lines[_i_info:_i_anova] + lines[_i_var:_i_ph] + lines[_i_ph_end:])
 
         # --- What scaling was applied, and what it does not mean ---
         if self._scaled_covariates:
@@ -7833,6 +7836,7 @@ class Kbstat(CurveMixin):
 
     def _apply_categorical(self):
         self._check_continuous_factors()
+        self._factor_numeric_values = {}
         categorical_vars = self.options.x.copy()
         categorical_vars.extend(v for v in self._id_vars()
                                 if v not in categorical_vars)
@@ -7844,6 +7848,9 @@ class Kbstat(CurveMixin):
                     # them as character vectors, which R treats as factors
                     col = self.data[var]
                     if pd.api.types.is_numeric_dtype(col):
+                        # Kept for the constraints, which see the column as it
+                        # is in the file: `code != 2`, not `code != "2"`.
+                        self._factor_numeric_values[var] = col.copy()
                         col = col.astype(str).where(col.notna(), None)
                     # Resolve user-specified level order, if any
                     x_order = self.options.x_order
@@ -7890,11 +7897,53 @@ class Kbstat(CurveMixin):
                     )
 
     def _apply_constraints(self):
+        """Filter rows by options.constraints, on the columns as in the file.
+
+        A numeric factor (codes 1, 2, 3) is text by now, for R. Queried as it
+        stood, `code != 2` compared text with a number, dropped nothing and said
+        nothing. The query therefore sees the original numbers, and a literal of
+        the wrong kind, quoted or not, stops the run instead of filtering nothing.
+        """
         if self.options.constraints != '':
-            self.data = self.data.query(self.options.constraints)
+            expr = self.options.constraints
+            view = self.data.copy()
+            for var, values in getattr(self, '_factor_numeric_values', {}).items():
+                if var in view.columns:
+                    view[var] = values
+            self._check_constraint_literals(expr, view)
+            mask = view.eval(expr)
+            self.data = self.data[np.asarray(mask, dtype=bool)]
             for col in self.data.columns:
                 if hasattr(self.data[col], 'cat'):
                     self.data[col] = self.data[col].cat.remove_unused_categories()
+
+    @staticmethod
+    def _check_constraint_literals(expr, view):
+        """Stop on a comparison that would silently match every row or none.
+
+        `col == "2"` on a numeric column and `col == 2` on a text column are
+        never true, so `!=` keeps everything and `==` drops everything, with no
+        error from pandas. Both are almost certainly a quoting slip.
+        """
+        ops = r'(?:==|!=)'
+        for col in view.columns:
+            name = re.escape(str(col))
+            ref = rf'(?<![\w.`"\']){name}(?![\w`])'
+            s = view[col]
+            if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s):
+                pat = rf'{ref}\s*{ops}\s*["\']|["\'][^"\']*["\']\s*{ops}\s*{ref}'
+                if re.search(pat, expr):
+                    raise ValueError(
+                        f"options.constraints compares {col!r} with a quoted value, but "
+                        f"{col!r} holds numbers, so the comparison is never true. "
+                        f"Leave the number unquoted: {col} != 2, not {col} != \"2\".")
+            elif s.dtype == object or isinstance(s.dtype, pd.CategoricalDtype):
+                pat = rf'{ref}\s*{ops}\s*-?\d|(?<![\w."\'])-?\d[\d.]*\s*{ops}\s*{ref}'
+                if re.search(pat, expr):
+                    raise ValueError(
+                        f"options.constraints compares {col!r} with a number, but "
+                        f"{col!r} holds text (its levels, after any rename), so the "
+                        f"comparison is never true. Quote the value: {col} != \"B\".")
 
     def _drop_missing_factor_rows(self):
         """Leave out rows with no value for a factor or a grouping column.

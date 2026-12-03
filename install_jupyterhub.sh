@@ -88,12 +88,21 @@ kill "$HEARTBEAT" 2>/dev/null; wait "$HEARTBEAT" 2>/dev/null
 # glmmTMB then warns on every load ("package version mismatch") and does not
 # guarantee its results. Install the TMB it was built with. Checked on every
 # run, so running the installer again also repairs an existing environment.
+#
+# The hub sets R_HOME for its own R, and the env's Rscript then prints
+# "WARNING: ignoring environment value of R_HOME" on stdout. Read as the two
+# versions, that line made the installer ask for "r-tmb=WARNING:" (libmamba:
+# 'Empty package name'). So R_HOME is dropped for this call, and only a line of
+# two version numbers is taken; anything else skips the check with a note.
 tmb_versions() {
-    "$ENV/bin/Rscript" -e 'cat(as.character(suppressWarnings(glmmTMB:::.TMB.build.version)),
-                               as.character(packageVersion("TMB")))' 2>/dev/null
+    env -u R_HOME "$ENV/bin/Rscript" -e 'cat(as.character(suppressWarnings(glmmTMB:::.TMB.build.version)),
+                               as.character(packageVersion("TMB")), "\n")' 2>/dev/null \
+        | grep -E '^[0-9]+(\.[0-9]+)+ [0-9]+(\.[0-9]+)+ *$' | tail -1
 }
 read -r TMB_BUILT TMB_HAVE <<< "$(tmb_versions)"
-if [ -n "$TMB_HAVE" ] && [ "$TMB_BUILT" != "$TMB_HAVE" ]; then
+if [ -z "$TMB_HAVE" ]; then
+    echo "    (could not read the TMB versions from R; skipping the TMB check)"
+elif [ "$TMB_BUILT" != "$TMB_HAVE" ]; then
     echo "    glmmTMB was built with TMB $TMB_BUILT, found $TMB_HAVE: installing TMB $TMB_BUILT"
     MAMBA_NO_PROGRESS_BARS=1 "$SOLVER" install -y -p "$ENV" -c conda-forge "r-tmb=$TMB_BUILT" 2>&1 \
         | grep --line-buffered -v '━' | tail -3
