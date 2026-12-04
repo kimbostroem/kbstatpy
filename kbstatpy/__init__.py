@@ -47,8 +47,8 @@ from .kbstat import Kbstat           # noqa: E402
 
 _openrlib_log.setLevel(_level)
 
-__version__ = "1.59.2"
-__release_date__ = "2026-12-03"    # bumped with __version__ at every release
+__version__ = "1.60.0"
+__release_date__ = "2026-12-04"    # bumped with __version__ at every release
 __all__ = ["Kbstat", "KbstatOptions", "chdir", "script_dir",
            "__version__", "__release_date__"]
 

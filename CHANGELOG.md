@@ -1,6 +1,6 @@
 # Changes
 
-## [Unreleased]
+## [1.60.0] - 2026-12-04
 
 ### Features
 
