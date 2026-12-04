@@ -81,6 +81,41 @@ _BRACKET_MIN_GAP_PT = 5.0
 _EMM_LINE_DEFAULT = ':'
 
 
+def _file_changed(path):
+    """Modification time of a local input file as 'YYYY-MM-DD HH:MM', or ''
+    for a URL or a path that cannot be read."""
+    import datetime as _dt
+    try:
+        if _is_url(path):
+            return ''
+        return _dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime('%Y-%m-%d %H:%M')
+    except (OSError, ValueError):
+        return ''
+
+
+_R_VERSIONS = None
+
+
+def _r_versions():
+    """'R 4.5.1; glmmTMB 1.1.11, emmeans 1.11.1, lme4 1.1-37', read once per
+    session: the versions a result depends on, for reproducing or explaining it."""
+    global _R_VERSIONS
+    if _R_VERSIONS is None:
+        try:
+            r_ver = str(ro.r('paste(R.version$major, R.version$minor, sep = ".")')[0])
+            pkgs = []
+            for p in ('glmmTMB', 'emmeans', 'lme4'):
+                try:
+                    expr = 'as.character(packageVersion("' + p + '"))'
+                    pkgs.append(f'{p} {ro.r(expr)[0]}')
+                except Exception:
+                    pass
+            _R_VERSIONS = f'R {r_ver}' + (f'; {", ".join(pkgs)}' if pkgs else '')
+        except Exception:
+            _R_VERSIONS = 'unknown'
+    return _R_VERSIONS
+
+
 class UnidentifiableRandomEffects(ValueError):
     """The random part asks for at least as many random effects as there are
     observations, so lme4 cannot tell them apart from the residual."""
@@ -1164,6 +1199,7 @@ class Kbstat(CurveMixin):
                     setattr(opts, name, val)
                 worker = Kbstat(opts)
                 worker._display_names = self._display_names.copy()
+                worker._evaluated_stamp = self._evaluated_at()
             else:
                 self.options.y = y_var
                 self.options.y_units = units_list[i] if i < len(units_list) else ''
@@ -1252,6 +1288,7 @@ class Kbstat(CurveMixin):
             opts = copy.deepcopy(y_opts)
             worker = Kbstat(opts)
             worker._display_names = self._display_names.copy()
+            worker._evaluated_stamp = self._evaluated_at()
             worker._split_level = lvl
             worker._defer_data_plot = True
             worker._n_y = 1
@@ -1467,6 +1504,7 @@ class Kbstat(CurveMixin):
         if dispformula and family == 'gaussian':
             warnings.warn("options.dispersion is ignored for gaussian (LM/LMM) models")
             dispformula = ''
+        self._dispformula_used = dispformula
 
         # Random-slope covariance structure. Honour slope_correlated: 'auto' (the
         # default) falls back to an uncorrelated (diagonal) structure when the
@@ -5436,6 +5474,7 @@ class Kbstat(CurveMixin):
         the only record of the subject or session the rows belong to.
         """
         paths, multi = self._input_files()
+        self._input_paths = paths
         file_vars = self._file_vars_values(paths)
         if not multi:
             self.data = self._read_table(paths[0])
@@ -6853,16 +6892,22 @@ class Kbstat(CurveMixin):
             'MODEL INFORMATION',
             '-----------------',
             f'  {"Software":<22} : kbstatpy {_kbstatpy_version}',
+            f'  {"R and packages":<22} : {_r_versions()}',
+            # When the script ran, so a results folder says how old it is.
+            f'  {"Evaluated":<22} : {self._evaluated_at()}',
+        ] + self._provenance_lines() + self._input_files_lines() + [
             f'  Number of observations : {n_obs}',
         ] + ([f'  Rows left out          : {self.dropped_missing[0]} '
               f'(no value for {", ".join(self.dropped_missing[1])})']
-             if self.dropped_missing else []) + self._input_files_lines() + [
+             if self.dropped_missing else []) + [
             f'  Distribution           : {self.options.distribution}',
         ] + ([f'  Wide to long           : {self.options.wide2long}']
              if isinstance(self.options.wide2long, str) and self.options.wide2long.strip()
              else []) + ([f'  Transform of y         : {self.options.y_transform}']
              if self.options.y_transform else []) + [
             f'  Link function          : {link}',
+        ] + ([f'  Dispersion formula     : {self._dispformula_used}']
+             if getattr(self, '_dispformula_used', '') else []) + [
             f'  Fit method             : {fit_method}',
             f'  Model structure        : {self._model_structure_label()}',
         ]
@@ -7771,6 +7816,45 @@ class Kbstat(CurveMixin):
               + (" and used it as options.id (set options.id if another column "
                  "identifies the units)" if default else ""))
 
+    def _evaluated_at(self):
+        """Date and time of the run, fixed at its first use so every dependent
+        variable of one run shows the same moment."""
+        if getattr(self, '_evaluated_stamp', None) is None:
+            import datetime as _dt
+            self._evaluated_stamp = _dt.datetime.now().strftime('%Y-%m-%d %H:%M')
+        return self._evaluated_stamp
+
+    def _provenance_lines(self):
+        """Summary lines saying what went in: the script, the input file and
+        when it last changed, and the row filter with how much it removed."""
+        lines = []
+        src = getattr(self.options, '_source', (None, None))[0]
+        if src:
+            lines.append(f'  {"Script":<22} : {os.path.basename(src)}')
+        paths = getattr(self, '_input_paths', None) or []
+        stamps = [_file_changed(p) for p in paths]
+        if len(paths) == 1:
+            when = f' (changed {stamps[0]})' if stamps[0] else ''
+            shown = paths[0]
+            if src and not _is_url(shown):
+                # Relative to the script, as a reader of the results folder
+                # would look it up; the absolute path says little elsewhere.
+                try:
+                    shown = os.path.relpath(shown, os.path.dirname(os.path.abspath(src)))
+                except ValueError:                  # other drive on Windows
+                    pass
+            lines.append(f'  {"Input file":<22} : {shown}{when}')
+        elif paths:
+            known = sorted(t for t in stamps if t)
+            if known:
+                span = known[0] if known[0] == known[-1] else f'{known[0]} to {known[-1]}'
+                lines.append(f'  {"Input files changed":<22} : {span}')
+        if self.options.constraints and getattr(self, '_constraint_rows', None):
+            n_out, n_in = self._constraint_rows
+            lines.append(f'  {"Constraints":<22} : {self.options.constraints} '
+                         f'({n_out} of {n_in} rows excluded)')
+        return lines
+
     def _input_files_lines(self):
         """Summary lines naming the files read, when in_file named several, so
         a results folder records which data went in."""
@@ -7912,7 +7996,9 @@ class Kbstat(CurveMixin):
                     view[var] = values
             self._check_constraint_literals(expr, view)
             mask = view.eval(expr)
+            n_before = len(self.data)
             self.data = self.data[np.asarray(mask, dtype=bool)]
+            self._constraint_rows = (n_before - len(self.data), n_before)
             for col in self.data.columns:
                 if hasattr(self.data[col], 'cat'):
                     self.data[col] = self.data[col].cat.remove_unused_categories()
