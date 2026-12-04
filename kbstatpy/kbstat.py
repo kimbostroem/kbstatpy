@@ -7844,9 +7844,11 @@ class Kbstat(CurveMixin):
                 span = known[0] if known[0] == known[-1] else f'{known[0]} to {known[-1]}'
                 lines.append(f'  {"Input files changed":<22} : {span}')
         if self.options.constraints and getattr(self, '_constraint_rows', None):
-            n_out, n_in = self._constraint_rows
+            n_out, n_in, n_empty, empty_cols = self._constraint_rows
+            more = (f'; {n_empty} more with no value for {", ".join(map(str, empty_cols))}'
+                    if n_empty else '')
             lines.append(f'  {"Constraints":<22} : {self.options.constraints} '
-                         f'({n_out} of {n_in} rows excluded)')
+                         f'({n_out} of {n_in} rows excluded{more})')
         return lines
 
     def _input_files_lines(self):
@@ -7989,10 +7991,21 @@ class Kbstat(CurveMixin):
                 if var in view.columns:
                     view[var] = values
             self._check_constraint_literals(expr, view)
-            mask = view.eval(expr)
+            mask = np.asarray(view.eval(expr), dtype=bool)
+            # Rows with no value in a column the constraint names fail any
+            # comparison, so they drop out too; count them apart, or a single
+            # excluded outlier among 56 empty cells reads as 57 exclusions.
+            used = [c for c in view.columns
+                    if re.search(rf'(?<![\w.`"\']){re.escape(str(c))}(?![\w`])', expr)
+                    or f'`{c}`' in expr]
+            empty = (view[used].isna().any(axis=1).to_numpy() & ~mask
+                     if used else np.zeros(len(view), dtype=bool))
+            empty_cols = [c for c in used if view[c].isna().to_numpy()[empty].any()]
             n_before = len(self.data)
-            self.data = self.data[np.asarray(mask, dtype=bool)]
-            self._constraint_rows = (n_before - len(self.data), n_before)
+            self.data = self.data[mask]
+            n_empty = int(empty.sum())
+            self._constraint_rows = (n_before - len(self.data) - n_empty,
+                                     n_before - n_empty, n_empty, empty_cols)
             for col in self.data.columns:
                 if hasattr(self.data[col], 'cat'):
                     self.data[col] = self.data[col].cat.remove_unused_categories()

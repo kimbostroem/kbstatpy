@@ -1,5 +1,11 @@
 # Changes
 
+## [1.60.1] - 2026-12-04
+
+### Bugs
+
+- The `Constraints` line in `Summary.txt` counted rows with no value in a constrained column as excluded by the constraint. They are now counted apart: `variance < 0.08 (1 of 120 rows excluded; 56 more with no value for variance)`. Results are unchanged.
+
 ## [1.60.0] - 2026-12-04
 
 ### Features

@@ -117,6 +117,26 @@ def test_multi_file_change_span():
     assert line(s, 'Input file') is None
 
 
+def test_constraints_count_empty_rows_apart():
+    run()                                           # fresh OUT
+    rng = np.random.default_rng(3)
+    d = pd.DataFrame({'grp': np.repeat(['A', 'B', 'C'], 10), 'y1': rng.normal(size=30)})
+    d.loc[[0, 11, 22], 'y1'] = np.nan               # 3 empty cells
+    d.loc[5, 'y1'] = 50.0                           # 1 outlier
+    csv = os.path.join(OUT, 'gaps.csv')
+    d.to_csv(csv, index=False)
+    o = KbstatOptions()
+    o.in_file, o.out_dir, o.figure_display = csv, os.path.join(OUT, 'gaps'), 'save_only'
+    o.y, o.x, o.constraints = 'y1', 'grp', 'y1 < 10'
+    k = Kbstat(o)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        k.run()
+    s = k.output.results[0].summary
+    assert line(s, 'Constraints') == 'y1 < 10 (1 of 27 rows excluded; 3 more with no value for y1)', \
+        line(s, 'Constraints')
+
+
 if __name__ == '__main__':
     failures = 0
     for name, fn in sorted(globals().items()):
