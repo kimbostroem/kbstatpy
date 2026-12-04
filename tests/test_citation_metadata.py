@@ -114,6 +114,14 @@ def test_date_released_is_an_iso_date():
         dt.date.fromisoformat(str(raw))     # raises if malformed
 
 
+
+def test_release_date_matches_citation():
+    from kbstatpy import __release_date__
+    assert str(cff()['date-released']) == __release_date__, (
+        f"CITATION.cff says date-released {cff()['date-released']}, package says "
+        f"__release_date__ = {__release_date__}: bump both at every release")
+
+
 if __name__ == '__main__':
     failures = 0
     for name, fn in sorted(globals().items()):

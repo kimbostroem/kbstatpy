@@ -9,6 +9,8 @@ Cutting a release is one unit — do not stop after the commit. In order:
 
 1. **Bump `kbstatpy/__init__.py`** — `__version__` is the single source of truth;
    `pyproject.toml` reads it via `version = { attr = "kbstatpy.__version__" }`.
+   Set `__release_date__` to the release date too; `Summary.txt` shows it beside
+   the version, and `test_citation_metadata.py` checks it against `CITATION.cff`.
 2. **Add the `CHANGELOG.md` entry** — `## [X.Y.Z] - YYYY-MM-DD` at the top, with
    `### Features` / `### Bugs` / `### Changes` sections (plus `### Known
    limitations` where one applies).

@@ -76,8 +76,9 @@ def test_provenance_lines():
             y='y3').output.results[0].summary
     csv = os.path.join(OUT, 'toy.csv')
     changed = datetime.datetime.fromtimestamp(os.path.getmtime(csv)).strftime('%Y-%m-%d %H:%M')
-    shown = os.path.relpath(csv, os.path.dirname(os.path.abspath(__file__)))
-    assert line(s, 'Input file') == f'{shown} (changed {changed})', line(s, 'Input file')
+    assert line(s, 'Input file') == f'toy.csv (changed {changed})', line(s, 'Input file')
+    from kbstatpy import __version__, __release_date__
+    assert line(s, 'Software') == f'kbstatpy {__version__} (released {__release_date__})', line(s, 'Software')
     assert re.fullmatch(r'y1 > -1 \(\d+ of 30 rows excluded\)', line(s, 'Constraints') or ''), s[:1200]
     assert line(s, 'Dispersion formula') == '~ grp', s[:1500]
     assert re.match(r'R \d+\.\d+\.\d+; glmmTMB [\d.-]+, emmeans [\d.-]+, lme4 [\d.-]+$',

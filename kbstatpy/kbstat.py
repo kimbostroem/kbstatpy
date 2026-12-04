@@ -6858,7 +6858,7 @@ class Kbstat(CurveMixin):
         sep = '=' * 70
 
         # --- Header --- (version read live from the package single source of truth)
-        from kbstatpy import __version__ as _kbstatpy_version
+        from kbstatpy import __version__ as _kbstatpy_version, __release_date__ as _kbstatpy_date
         lines += [sep, f'kbstatpy {_kbstatpy_version} — Analysis Summary', sep, '']
 
         # --- Formula ---
@@ -6891,7 +6891,7 @@ class Kbstat(CurveMixin):
         lines += [
             'MODEL INFORMATION',
             '-----------------',
-            f'  {"Software":<22} : kbstatpy {_kbstatpy_version}',
+            f'  {"Software":<22} : kbstatpy {_kbstatpy_version} (released {_kbstatpy_date})',
             f'  {"R and packages":<22} : {_r_versions()}',
             # When the script ran, so a results folder says how old it is.
             f'  {"Evaluated":<22} : {self._evaluated_at()}',
@@ -7835,14 +7835,8 @@ class Kbstat(CurveMixin):
         stamps = [_file_changed(p) for p in paths]
         if len(paths) == 1:
             when = f' (changed {stamps[0]})' if stamps[0] else ''
-            shown = paths[0]
-            if src and not _is_url(shown):
-                # Relative to the script, as a reader of the results folder
-                # would look it up; the absolute path says little elsewhere.
-                try:
-                    shown = os.path.relpath(shown, os.path.dirname(os.path.abspath(src)))
-                except ValueError:                  # other drive on Windows
-                    pass
+            # The name alone: the full path says little outside this machine.
+            shown = paths[0].rstrip('/').split('?')[0].replace('\\', '/').rsplit('/', 1)[-1]
             lines.append(f'  {"Input file":<22} : {shown}{when}')
         elif paths:
             known = sorted(t for t in stamps if t)

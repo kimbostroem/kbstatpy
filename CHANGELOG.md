@@ -4,7 +4,7 @@
 
 ### Features
 
-- `Summary.txt` says where a result came from: R and package versions, when the script ran, the script's name, the input file with its change date (or the span for several files), the rows `constraints` excluded, and the dispersion formula.
+- `Summary.txt` says where a result came from: the kbstatpy release date, R and package versions, when the script ran, the script's name, the input file's name with its change date (or the span for several files), the rows `constraints` excluded, and the dispersion formula.
 
 ## [1.59.2] - 2026-12-03
 
