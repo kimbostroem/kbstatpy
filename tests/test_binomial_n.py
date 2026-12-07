@@ -191,6 +191,16 @@ def test_overdispersion_is_pointed_out():
     assert 'Binomial dispersion' not in bb
 
 
+def test_diagnostic_axis_names_the_residuals_drawn():
+    """glmmTMB has no deviance residuals for betabinomial; the panels fall
+    back to Pearson, and the axis said 'Deviance residuals' regardless."""
+    for dist, label in (('binomial', 'Deviance residuals'),
+                        ('beta_binomial', 'Pearson residuals')):
+        fig = result(run(distribution=dist)).fig_diagnostics
+        got = fig.axes[2].get_ylabel()
+        assert got == label, (dist, got)
+
+
 def test_impossible_inputs_are_errors():
     d = toy()
     over = d.copy()

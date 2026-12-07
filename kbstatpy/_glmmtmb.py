@@ -280,7 +280,12 @@ class GlmmTMB:
             AIC      = AIC({_R_MODEL}),
             BIC      = BIC({_R_MODEL}),
             logLik   = as.numeric(logLik({_R_MODEL})),
-            deviance = tryCatch(as.numeric(deviance({_R_MODEL})), error = function(e) NA_real_)
+            # suppressWarnings: for betabinomial and tweedie glmmTMB computes
+            # the deviance from deviance residuals it does not define, warns
+            # "deviance residuals not defined ... returning NA", and NA is
+            # what is wanted (Summary.txt leaves a non-finite value out).
+            deviance = tryCatch(suppressWarnings(as.numeric(deviance({_R_MODEL}))),
+                                error = function(e) NA_real_)
         )
         ''')
         with localconverter(default_converter + pandas2ri.converter):

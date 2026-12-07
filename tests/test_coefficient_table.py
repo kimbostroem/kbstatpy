@@ -88,6 +88,8 @@ def test_lm_has_the_block_and_matches_r():
     for term in ('(Intercept)', 'Days'):
         assert np.allclose(got[term], [ref[term][i] for i in (0, 1, 2, 3)], rtol=1e-8), (term, got[term], ref[term])
     assert 't value' in s and 'Covariates in their own units: Days' in s
+    # Rows numbered from 1, as in the glmmTMB table.
+    assert list(k._coefficient_table().index) == [1, 2], list(k._coefficient_table().index)
 
 
 def test_scaled_covariate_is_per_sd_and_says_so():

@@ -1,5 +1,16 @@
 # Changes
 
+## [1.62.1] - 2026-12-07
+
+### Bugs
+
+- The residuals-vs-fitted panel of `Diagnostics` was labelled "Deviance residuals" for beta-binomial and tweedie fits, which have none; it showed Pearson residuals, as `Summary.txt` said. The axis now names them. R's "deviance residuals not defined" warning no longer appears.
+- The FIXED EFFECTS rows of normal models were numbered from 0, those of GLMMs from 1. Both start at 1.
+
+### Changes
+
+- A misspelt option name (`options.distributon`) warns and suggests the option probably meant, instead of being ignored without a word.
+
 ## [1.62.0] - 2026-12-07
 
 ### Features

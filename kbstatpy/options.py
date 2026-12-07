@@ -100,6 +100,18 @@ class KbstatOptions:
                     stacklevel=2)
                 resolved = os.getcwd()
             value = resolved
+        if not name.startswith('_') and name not in _field_names():
+            # A dataclass takes any attribute, so options.interations = 2 was
+            # kept without a word and the analysis ran with the default: a
+            # typo became a different model. A warning, not an error, so that
+            # an older script with a since-renamed option still runs.
+            import difflib
+            close = ([_MEANT[name]] if name in _MEANT else
+                     difflib.get_close_matches(name, sorted(_field_names()), n=1, cutoff=0.6))
+            warnings.warn(
+                f"options.{name} is not a kbstatpy option and has no effect"
+                + (f"; did you mean options.{close[0]}?" if close else '.'),
+                stacklevel=2)
         object.__setattr__(self, name, value)
 
     # Absolute path to the bundled demo folder, for example inputs, e.g.
@@ -628,3 +640,14 @@ class KbstatOptions:
     # value for both canonical options, meaning "off".
     correlate: object = None     # synonym for `correlation`
     constraint: object = None    # synonym for `constraints`
+
+
+#: Unknown names whose nearest spelling is the wrong suggestion ('trial' is
+#: one letter from 'title'): what they are meant as instead.
+_MEANT = {'trial': 'nested', 'trials': 'binomial_n'}
+
+
+def _field_names():
+    """Names of the options, for the unknown-name warning in __setattr__."""
+    import dataclasses
+    return {f.name for f in dataclasses.fields(KbstatOptions)}

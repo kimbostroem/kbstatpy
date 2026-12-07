@@ -136,6 +136,17 @@ _LME4_RE_COUNT = re.compile(
 _KEEP_HOOKED = False
 
 
+def _quiet_residuals(r_obj, kind):
+    """residuals(m, type = kind) without R's console notes.
+
+    glmmTMB answers a family that has no deviance residuals (betabinomial,
+    tweedie) with NA and "deviance residuals not defined for family ...: returning NA"
+    on the console. The callers check the values and fall back to Pearson,
+    so the note only suggested something had gone wrong.
+    """
+    return ro.r('function(m, k) suppressWarnings(suppressMessages(residuals(m, type = k)))')(r_obj, kind)
+
+
 def _keep_windows_at_exit():
     """Keep 'show_keep' windows open when a plain script ends.
 
@@ -2233,7 +2244,9 @@ class Kbstat(CurveMixin):
             return None
         df = pd.DataFrame(df)
         df['term'] = list(df.index)
-        return df.reset_index(drop=True)
+        df = df.reset_index(drop=True)
+        df.index = range(1, len(df) + 1)        # numbered from 1, as the glmmTMB table
+        return df
 
     def _coefficient_notes(self):
         """How to read FIXED EFFECTS: units of the covariates, factor coding,
@@ -5318,7 +5331,7 @@ class Kbstat(CurveMixin):
         for kind, label in (('deviance', 'deviance residuals'),
                             ('pearson', 'Pearson residuals')):
             try:
-                r = np.asarray(ro.r('residuals')(r_obj, type=kind), dtype=float)
+                r = np.asarray(_quiet_residuals(r_obj, kind), dtype=float)
             except Exception:
                 continue
             if np.isfinite(r).any():
@@ -5355,7 +5368,7 @@ class Kbstat(CurveMixin):
         for kind, label in (('deviance', 'deviance residuals'),
                             ('pearson', 'Pearson residuals')):
             try:
-                cand = np.asarray(ro.r('residuals')(r_obj, type=kind), dtype=float)
+                cand = np.asarray(_quiet_residuals(r_obj, kind), dtype=float)
             except Exception:
                 continue
             if np.isfinite(cand).any():
@@ -5475,7 +5488,10 @@ class Kbstat(CurveMixin):
         axes[2].axhline(0, color='red', linestyle='--')
         axes[2].set_title("Residuals vs Fitted")
         axes[2].set_xlabel("Fitted Values", labelpad=4)
-        axes[2].set_ylabel("Deviance residuals", labelpad=4)
+        # The residuals actually drawn: a family without deviance residuals
+        # (betabinomial, tweedie) falls back to Pearson above, and the axis
+        # said "Deviance residuals" regardless.
+        axes[2].set_ylabel((self._struct_resid_label or 'residuals').capitalize(), labelpad=4)
         # Put a number on the fan the panel is there to show, so two fits can be
         # compared without flipping between figures. Descriptive only -- see
         # _spread_ratio -- so it is stated as a ratio and never starred.
