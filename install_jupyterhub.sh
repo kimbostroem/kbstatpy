@@ -33,7 +33,7 @@ REPO_URL="git+https://github.com/kimbostroem/kbstatpy.git"
 # demos/colab_setup.sh.
 PKGS="python=3.12 pip ipykernel rpy2 r-base r-lme4 r-lmertest r-glmmtmb r-emmeans
       r-pbkrtest r-dharma r-tibble r-broom r-broom.mixed r-report r-see r-parameters
-      r-performance r-effectsize r-insight r-datawizard r-bayestestr"
+      r-performance r-effectsize r-insight r-datawizard r-bayestestr r-ordinal"
 
 # Minimum R package versions of the newest release, from kbstatpy/r_requirements.txt:
 # "glmmTMB >= 1.1.10" turns "r-glmmtmb" into "r-glmmtmb>=1.1.10" (conda writes

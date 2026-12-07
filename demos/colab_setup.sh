@@ -58,7 +58,8 @@ options(
 )
 pkgs <- c("lme4", "lmerTest", "glmmTMB", "emmeans", "pbkrtest", "DHARMa",
           "tibble", "broom", "broom.mixed", "report", "see", "parameters",
-          "performance", "effectsize", "insight", "datawizard", "bayestestR")
+          "performance", "effectsize", "insight", "datawizard", "bayestestR",
+          "ordinal")
 missing <- pkgs[!pkgs %in% rownames(installed.packages())]
 if (length(missing)) {
     cat("Installing R packages (binary):", paste(missing, collapse = ", "), "\n")

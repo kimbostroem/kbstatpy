@@ -25,3 +25,4 @@ effectsize
 insight
 datawizard
 bayestestR
+ordinal

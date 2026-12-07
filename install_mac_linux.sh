@@ -328,7 +328,7 @@ pkgs <- c(
     "lme4", "lmerTest", "glmmTMB", "emmeans", "pbkrtest", "DHARMa",
     "tibble", "broom", "broom.mixed",
     "report", "see", "parameters", "performance",
-    "effectsize", "insight", "datawizard", "bayestestR"
+    "effectsize", "insight", "datawizard", "bayestestR", "ordinal"
 )
 # Whatever R is already configured with, rather than a hardcoded mirror. On
 # Linux that is the difference between a minute and seventeen: cloud CRAN serves

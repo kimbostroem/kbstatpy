@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from .options import KbstatOptions
 from ._glmmtmb import GlmmTMB
+from ._clmm import Clmm
 from ._curve_kbstat import CurveMixin, _CURVE_NODE, _CURVE_ROW
 from ._scriptdir import (chdir as _chdir,
                          script_dir as _script_dir)
@@ -104,7 +105,7 @@ def _r_versions():
         try:
             r_ver = str(ro.r('paste(R.version$major, R.version$minor, sep = ".")')[0])
             pkgs = []
-            for p in ('glmmTMB', 'emmeans', 'lme4'):
+            for p in ('glmmTMB', 'emmeans', 'lme4', 'ordinal'):
                 try:
                     expr = 'as.character(packageVersion("' + p + '"))'
                     pkgs.append(f'{p} {ro.r(expr)[0]}')
@@ -194,6 +195,8 @@ class ModelResult:
     curve: object = None            # options.curve result dict, or None
     fig_curve_spm: object = None    # statistic curves with thresholds and clusters
     fig_curve_means: object = None  # mean curves with bands and post-hoc clusters
+    probabilities: object = None    # ordinal: estimated probability of each category per cell
+    fig_proportions: object = None  # ordinal: observed category proportions per cell
 
     def __repr__(self):
         # Concise: the default dataclass repr dumps the full summary text,
@@ -1460,6 +1463,285 @@ class Kbstat(CurveMixin):
         d[_TRIALS_COL] = n.astype(float)
         d[y] = k / n
 
+    def _apply_ordinal(self):
+        """Recode an ordinal y to the category codes 1..K the fit needs.
+
+        clm/clmm take y as an ordered factor, and the expected category that
+        emmeans reports (mode = "mean.class") is on the scale of the codes
+        1..K, not of the values in the file. Recoding here puts the data
+        plots, the statistics table and the fitted values on that same scale,
+        so the model's estimates sit among the data they describe; the labels
+        go back onto the axis and into Data.csv. A y already coded 1..K is
+        unchanged.
+        """
+        self._ordinal_levels = None
+        if self._family() != 'ordinal':
+            if str(self.options.y_levels or '').strip() not in ('', '[]'):
+                warnings.warn("options.y_levels applies only to distribution = "
+                              "'ordinal' and is ignored here.", stacklevel=2)
+            return
+        y = self.options.y
+        d = self.data
+        raw = d[y]
+        present = raw.notna()
+        spec = self.options.y_levels
+        given = ([str(v).strip() for v in spec] if isinstance(spec, (list, tuple))
+                 else [v.strip() for v in str(spec or '').split(',') if v.strip()])
+        if given:
+            if len(set(given)) < len(given):
+                raise ValueError(f"options.y_levels = {spec!r} names a category twice.")
+            # 2, 2.0 and '2' are the same category, so numbers compare by value.
+            def _key(v):
+                v = str(v).strip()
+                try:
+                    return f'{float(v):g}'
+                except ValueError:
+                    return v
+            keys = [_key(g) for g in given]
+            codes = pd.Series([keys.index(_key(v)) + 1 if pd.notna(v) and _key(v) in keys
+                               else np.nan for v in raw], index=raw.index)
+            unknown = sorted({str(raw[i]) for i in raw.index[present & codes.isna()]})
+            if unknown:
+                raise ValueError(
+                    f"y = {y!r} holds {unknown[:5]}, which options.y_levels = {spec!r} "
+                    "does not list. Every value of y must be one of the categories.")
+            labels = given
+        else:
+            num = pd.to_numeric(raw, errors='coerce')
+            if (num.isna() & present).any():
+                text = sorted({str(v) for v in raw[num.isna() & present]})[:5]
+                raise ValueError(
+                    f"distribution = 'ordinal': y = {y!r} holds text ({text}), whose "
+                    "order kbstatpy cannot know. Give the categories lowest first in "
+                    "options.y_levels, e.g. y_levels = 'never, sometimes, often'.")
+            values = sorted(num[present].unique())
+            codes = num.map({v: i + 1 for i, v in enumerate(values)})
+            labels = [f'{v:g}' for v in values]
+        used = sorted(set(codes.dropna().astype(int)))
+        if len(used) < len(labels):
+            # clm/clmm drop a category that never occurs and renumber the rest,
+            # which would shift every label after the gap. Drop it here, said.
+            missing = [labels[i - 1] for i in range(1, len(labels) + 1) if i not in used]
+            warnings.warn(
+                f"y = {y!r}: the categor{'y' if len(missing) == 1 else 'ies'} "
+                f"{missing} of options.y_levels do{'es' if len(missing) == 1 else ''} not "
+                "occur in the analysed rows and is left out of the model; it has no "
+                "threshold to estimate.", stacklevel=2)
+            codes = codes.map({c: i + 1 for i, c in enumerate(used)})
+            labels = [labels[c - 1] for c in used]
+            used = list(range(1, len(labels) + 1))
+        if len(used) < 3:
+            raise ValueError(
+                f"distribution = 'ordinal' needs at least three categories of y; "
+                f"{y!r} has {len(used)} in the analysed rows. With two, use "
+                "distribution = 'binomial' on a 0/1 y.")
+        if len(labels) > 20:
+            warnings.warn(
+                f"y = {y!r} has {len(labels)} categories. An ordinal model fits a "
+                "threshold between every neighbouring pair; with this many, a "
+                "normal model on the scores is usually the better choice.",
+                stacklevel=2)
+        d[_Y_ORDINAL_LABEL] = raw
+        d[y] = codes.astype(float)
+        self._ordinal_levels = labels
+
+    #: Options an ordinal model refuses, with the reason. Each either has no
+    #: meaning for ordered categories or depends on a glmmTMB/lmer machinery
+    #: that clm/clmm do not share.
+    _ORDINAL_REFUSED = {
+        'offset': 'an offset is an exposure on a count or rate scale',
+        'dispersion': 'the categories leave no dispersion to model',
+        'y_transform': 'a transform cannot change the order of the categories, '
+                       'which is all the model uses',
+        'remove_outliers_prefit': 'an outlier rule on category codes would remove '
+                                  'whole categories',
+        'remove_outliers_postfit': 'an outlier rule on category codes would remove '
+                                   'whole categories',
+        'model_comparison': 'not available for ordinal models yet',
+        'profile_across': 'not available for ordinal models yet',
+        'ordered': 'not available for ordinal models yet',
+        'curve': 'not available for ordinal models',
+    }
+
+    def _check_ordinal_options(self):
+        """Refuse what an ordinal model cannot do, before R is asked to."""
+        o = self.options
+        if self._intercept_only():
+            raise ValueError(
+                "distribution = 'ordinal' needs a factor (x) or a covariate: an "
+                "ordinal model without them has only its thresholds, which test "
+                "nothing. To describe the categories, see the Statistics table "
+                "of any model, or use options.y_levels with a factor.")
+        for name, why in self._ORDINAL_REFUSED.items():
+            val = getattr(o, name, None)
+            if val not in (None, '', False, [], 'none', 0) and not (
+                    isinstance(val, str) and not val.strip()):
+                raise ValueError(f"options.{name} cannot be used with distribution = "
+                                 f"'ordinal': {why}.")
+        if o.slope and o.slope_correlated is False:
+            raise ValueError(
+                "slope_correlated = False is not available for distribution = "
+                "'ordinal': ordinal::clmm fits random slopes with their correlation "
+                "only. Use slope_correlated = 'auto' or True.")
+        link = str(o.link or 'auto').strip().lower()
+        if link not in ('auto', '', 'logit', 'probit', 'cloglog', 'loglog', 'cauchit'):
+            raise ValueError(f"options.link = {o.link!r} is not a link of the ordinal "
+                             "model; use 'logit' (the default), 'probit', 'cloglog', "
+                             "'loglog' or 'cauchit'.")
+
+    def _ordinal_extras(self):
+        """For an ordinal fit: the category probabilities per cell, the
+        proportional-odds test, and the figure of observed proportions."""
+        self.probabilities_table = self.nominal_test_table = self.fig_proportions = None
+        if not isinstance(self.model, Clmm):
+            return
+        import rpy2.robjects.pandas2ri as p2ri
+        labels = list(self._ordinal_levels or [])
+        y = self.options.y
+        factors = list(self.options.x or [])
+        spec = f'~ {y}' + (f' | {" * ".join(factors)}' if factors else '')
+        try:
+            ro.globalenv['kbstat_prob_model'] = self.model.r_model
+            ro.r(f'._kbstat_prob <- as.data.frame(emmeans::emmeans(kbstat_prob_model, '
+                 f'{spec}, mode = "prob"))')
+            for c in [y] + factors:
+                ro.r(f'._kbstat_prob[["{c}"]] <- as.character(._kbstat_prob[["{c}"]])')
+            pr = p2ri.rpy2py(ro.r('._kbstat_prob'))
+            pr = pd.DataFrame(pr).reset_index(drop=True)
+            code = pd.to_numeric(pr[y], errors='coerce')
+            pr.insert(pr.columns.get_loc(y) + 1, 'category',
+                      [labels[int(k) - 1] if pd.notna(k) and 0 < k <= len(labels) else ''
+                       for k in code])
+            pr = pr.rename(columns={y: f'{y}_code'})
+            front = factors + [f'{y}_code', 'category']
+            pr = pr[front + [c for c in pr.columns if c not in front]]
+            self.probabilities_table = pr
+        except Exception as exc:
+            warnings.warn(f'Category probabilities could not be computed: {exc}',
+                          stacklevel=2)
+        # Proportional odds is tested on the model without random effects:
+        # ordinal::nominal_test exists for clm only. The fixed part is what
+        # the assumption is about, so this is the usual check.
+        fixed = self._formula_without_offset()
+        fixed = re.sub(r'\s*\+\s*\([^()]*\|[^()]*\)', '', fixed)
+        self.nominal_test_table = self.model.nominal_test(fixed)
+        if factors:
+            self.fig_proportions = self._ordinal_proportion_figure(factors, labels)
+
+    def _ordinal_proportion_figure(self, factors, labels):
+        """Stacked bars of the observed category proportions per cell.
+
+        The picture an ordinal model describes: how the distribution over
+        the categories shifts between cells. The violin plot of the codes
+        shows the expected category with its CI; this one shows the data
+        behind it without treating the codes as numbers.
+        """
+        self._apply_font()
+        d = self.data
+        if 'is_outlier' in d.columns:
+            d = d[~d['is_outlier']]
+        y = self.options.y
+        d = d[d[y].notna()]
+        def _levels(f):
+            c = d[f]
+            return ([str(v) for v in c.cat.categories] if hasattr(c, 'cat')
+                    else sorted(str(v) for v in c.dropna().unique()))
+        import itertools
+        cells = list(itertools.product(*[_levels(f) for f in factors]))
+        key = d[factors].astype(str).apply(tuple, axis=1)
+        K = len(labels)
+        props, ns = [], []
+        for cell in cells:
+            yy = d.loc[key == cell, y].astype(int)
+            ns.append(len(yy))
+            counts = np.bincount(yy, minlength=K + 1)[1:K + 1]
+            props.append(counts / max(len(yy), 1))
+        props = np.array(props)
+        keep = [i for i, n in enumerate(ns) if n > 0]
+        if not keep:
+            return None
+        cells = [cells[i] for i in keep]
+        props, ns = props[keep], [ns[i] for i in keep]
+        colors = plt.get_cmap('viridis')(np.linspace(0.08, 0.92, K))
+        fig, ax = plt.subplots(figsize=(max(4.5, 0.9 * len(cells) + 2.6), 4.6))
+        xpos = np.arange(len(cells))
+        bottom = np.zeros(len(cells))
+        for k in range(K):
+            ax.bar(xpos, props[:, k], bottom=bottom, color=colors[k], width=0.7,
+                   edgecolor='white', linewidth=0.6, label=labels[k])
+            for i in range(len(cells)):
+                if props[i, k] >= 0.08:
+                    lum = np.dot(colors[k][:3], [0.299, 0.587, 0.114])
+                    ax.text(xpos[i], bottom[i] + props[i, k] / 2, f'{props[i, k]:.0%}',
+                            ha='center', va='center', fontsize=8,
+                            color='black' if lum > 0.5 else 'white')
+            bottom += props[:, k]
+        ax.set_xticks(xpos)
+        ax.set_xticklabels(['\n'.join(c) + f'\nn = {n}' for c, n in zip(cells, ns)])
+        ax.set_xlabel(' / '.join(self._disp(f) for f in factors))
+        ax.set_ylabel('Proportion')
+        ax.set_ylim(0, 1)
+        ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+        handles, leg = ax.get_legend_handles_labels()
+        ax.legend(handles[::-1], leg[::-1], title=self._disp(y), frameon=False,
+                  bbox_to_anchor=(1.01, 1), loc='upper left')
+        for side in ('top', 'right'):
+            ax.spines[side].set_visible(False)
+        self._add_suptitle(fig, f'{self._disp(y)}: observed categories')
+        fig.tight_layout()
+        self._show_fig(fig)
+        return fig
+
+    def _ordinal_note(self):
+        """Summary lines on an ordinal model: categories, scales, assumption."""
+        labels = getattr(self, '_ordinal_levels', None)
+        if not labels:
+            return []
+        link = self._fitted_link() or 'logit'
+        coded = ', '.join(f'{i} = {lab}' for i, lab in enumerate(labels, 1))
+        same = all(lab == str(i) for i, lab in enumerate(labels, 1))
+        out = ['ORDINAL MODEL', '-------------',
+               f'  Cumulative {link} model (proportional odds), ordinal::'
+               f'{"clmm" if getattr(self.model, "has_random", False) else "clm"}.',
+               f'  Categories of {self._disp(self.options.y)}, lowest first: '
+               + (f'{len(labels)} ({labels[0]} to {labels[-1]}).' if same else coded + '.')]
+        out += textwrap.wrap(
+            'emm, emm_1, emm_2 and diff are on the scale of the categories: the '
+            'expected category, sum of k * P(y = k)' + ('' if same else ' with the '
+            'categories counted from 1') + '. The tests (ANOVA chi-square, post-hoc z) '
+            'are on the latent scale, where a contrast is a log odds ratio'
+            + (', so the post-hoc ratio is the odds ratio of a higher category: how '
+               'much the odds of being above any given category are multiplied.'
+               if link == 'logit' else '.'), width=72, initial_indent='  ',
+            subsequent_indent='  ')
+        out += textwrap.wrap(
+            'Probabilities.csv holds the estimated probability of every category '
+            'per cell.', width=72, initial_indent='  ', subsequent_indent='  ')
+        nt = getattr(self, 'nominal_test_table', None)
+        if nt is not None and len(nt):
+            out += ['', '  Proportional odds (one shift for all thresholds), likelihood-ratio',
+                    '  test per term against category-specific effects, without the random',
+                    '  effects (ordinal::nominal_test):']
+            for r in nt.itertuples():
+                if not np.isfinite(r.df):
+                    # nominal_test leaves interactions out: a category-specific
+                    # interaction needs its main effects category-specific too.
+                    out.append(f'    {self._disp_term(str(r.term)):<20} not tested (interaction)')
+                    continue
+                out.append(f'    {self._disp_term(str(r.term)):<20} LRT({int(r.df)}) = '
+                           f'{r.LRT:.2f}, {_p_text(r.p)}')
+            bad = [str(r.term) for r in nt.itertuples()
+                   if np.isfinite(r.p) and r.p < self.options.alpha]
+            if bad:
+                out += textwrap.wrap(
+                    f'Proportional odds is in doubt for {", ".join(self._disp_term(b) for b in bad)}: '
+                    'the effect differs between thresholds, so one odds ratio '
+                    'summarises it only roughly. Look at Probabilities.csv to see '
+                    'where the categories shift.', width=72, initial_indent='  ',
+                    subsequent_indent='  ')
+        out.append('')
+        return out
+
     def _trials_note(self):
         """Summary line saying that y is modelled as successes out of n."""
         spec = self._trials_spec() if _TRIALS_COL in getattr(self.data, 'columns', ()) else None
@@ -1590,6 +1872,8 @@ class Kbstat(CurveMixin):
                 anova=worker.anova_table,
                 posthoc=(worker.posthoc_by_var or None),  # {var: table} per posthoc_compare, or None
                 statistics=worker.statistics_table,
+                probabilities=getattr(worker, 'probabilities_table', None),
+                fig_proportions=getattr(worker, 'fig_proportions', None),
                 vif=worker.vif_table,
                 model_comparison=getattr(worker, 'model_comparison_table', None),
                 summary=worker._summary_text() if worker.model is not None else '',
@@ -1683,6 +1967,8 @@ class Kbstat(CurveMixin):
                 anova=worker.anova_table,
                 posthoc=(worker.posthoc_by_var or None),
                 statistics=worker.statistics_table,
+                probabilities=getattr(worker, 'probabilities_table', None),
+                fig_proportions=getattr(worker, 'fig_proportions', None),
                 vif=worker.vif_table,
                 model_comparison=getattr(worker, 'model_comparison_table', None),
                 summary=summary,
@@ -1740,6 +2026,8 @@ class Kbstat(CurveMixin):
                 anova=self.anova_table,
                 posthoc=(self.posthoc_by_var or None),  # {var: table} per posthoc_compare, or None
                 statistics=self.statistics_table,
+                probabilities=getattr(self, 'probabilities_table', None),
+                fig_proportions=getattr(self, 'fig_proportions', None),
                 vif=self.vif_table,
                 model_comparison=getattr(self, 'model_comparison_table', None),
                 summary=self._summary_text(),
@@ -1805,6 +2093,7 @@ class Kbstat(CurveMixin):
         # After the constraints, so a constraint on y reads the counts as they
         # are in the file, not proportions.
         self._apply_trials()
+        self._apply_ordinal()
         # After the constraints, so the z-scores describe the analysed sample.
         self._scale_covariates()
         self._build_covariate_terms()
@@ -1818,6 +2107,7 @@ class Kbstat(CurveMixin):
             self.fit()
         self.anova()
         self.posthoc()
+        self._ordinal_extras()
         if self.options.model_comparison:
             self.model_comparison_table = self._compare_model_structures()
         if self.options.profile_across:
@@ -1878,9 +2168,22 @@ class Kbstat(CurveMixin):
         # Skipped for an explicit formula (the caller owns the RE structure there).
         mode = self.options.slope_correlated
         handle_re = has_slopes and mode is not False and not self.options.formula
+        if family == 'ordinal':
+            self._check_ordinal_options()
+            # clmm has no diagonal random-effect structure to fall back to
+            # ('0 + x' terms are merged into the correlated block), so the
+            # correlated fit stands and a singular one is reported.
+            handle_re = False
         if not handle_re:
             self._construct_and_fit(formula, data_to_use, family, link,
                                     dispformula, has_random)
+            if family == 'ordinal' and has_slopes and self._fit_is_singular():
+                self._slope_re_singular = True
+                warnings.warn(
+                    "The random-slope structure of this ordinal model is singular "
+                    "(a variance at zero or a correlation at +/-1): the data do not "
+                    "support it. ordinal::clmm has no uncorrelated structure to fall "
+                    "back to; consider dropping the slope.", stacklevel=2)
         else:
             # First attempt: the correlated structure (for both 'auto' and True).
             # glmmTMB fits it and flags a degenerate covariance after the fact;
@@ -1936,7 +2239,12 @@ class Kbstat(CurveMixin):
         refit with a diagonal random-effect term without duplicating the setup.
         """
         data_pl = pl.from_pandas(data_to_use)
-        if family == 'gaussian' and not has_random:
+        if family == 'ordinal':
+            self.model = Clmm(formula, data=data_to_use,
+                              link=link if link not in ('', 'default') else 'logit',
+                              n_levels=len(self._ordinal_levels or []))
+            self.model._pending_contrasts = {f: 'contr.sum' for f in (self.options.x or [])}
+        elif family == 'gaussian' and not has_random:
             self.model = Lm(formula, data=data_pl)           # plain LM
         elif family == 'gaussian':
             # LMM via lmer/lmerTest (keeps Satterthwaite degrees of freedom)
@@ -2027,7 +2335,7 @@ class Kbstat(CurveMixin):
         """
         if self.model is None:
             return False
-        if isinstance(self.model, GlmmTMB):
+        if isinstance(self.model, (GlmmTMB, Clmm)):
             try:
                 return bool(self.model.is_singular())
             except Exception:
@@ -2208,7 +2516,7 @@ class Kbstat(CurveMixin):
         model = getattr(self, 'model', None)
         if model is None:
             return None
-        if isinstance(model, GlmmTMB):
+        if isinstance(model, (GlmmTMB, Clmm)):
             coefs = getattr(model, 'coefs', None)
             return None if coefs is None else coefs
         r_obj = getattr(model, 'r_model', None)
@@ -2470,7 +2778,7 @@ class Kbstat(CurveMixin):
         resp = p2ri.rpy2py(ro.r('as.data.frame')(
             ro.r('emmeans::emmeans(kbstat_int_model, ~ 1, type = "response")')))
         r0 = resp.iloc[0]
-        val_col = next(c for c in ('emmean', 'response', 'rate', 'prob') if c in resp.columns)
+        val_col = next(c for c in ('emmean', 'mean.class', 'response', 'rate', 'prob') if c in resp.columns)
         lo_col = next(c for c in ('lower.CL', 'asymp.LCL') if c in resp.columns)
         hi_col = next(c for c in ('upper.CL', 'asymp.UCL') if c in resp.columns)
         mean, lo, hi = float(r0[val_col]), float(r0[lo_col]), float(r0[hi_col])
@@ -2526,6 +2834,16 @@ class Kbstat(CurveMixin):
         cells and the covariance terms count too; for random intercepts alone
         the two agree.
         """
+        if isinstance(self.model, Clmm):
+            # The latent scale has an SD: the link fixes its residual part
+            # (pi/sqrt(3) for the logit), and the random effects add theirs.
+            # A latent difference over it is the d of the continuous variable
+            # behind the categories; without random effects it is Chinn's
+            # (2000) d = log(OR) * sqrt(3) / pi.
+            vc = self._variance_components()
+            if vc is None and self.model.link in ('logit', 'probit'):
+                vc = [('Residual', '', np.pi ** 2 / 3 if self.model.link == 'logit' else 1.0)]
+            return float(np.sqrt(sum(v for _, _, v in vc))) if vc else float('nan')
         if self._family() != 'gaussian':
             return float('nan')
         r_obj = getattr(self.model, 'r_model', getattr(self.model, 'model_obj', None))
@@ -2546,6 +2864,17 @@ class Kbstat(CurveMixin):
         fits, where the residual variance is on the scale of y and the shares
         are therefore interpretable as such.
         """
+        if isinstance(self.model, Clmm):
+            # On the latent scale, whose residual variance is fixed by the
+            # link: pi^2 / 3 for the logistic, 1 for the normal (probit). The
+            # ICC is then the latent-scale ICC of the ordinal literature.
+            rows = self.model.variance_components()
+            if not rows:
+                return None
+            resid = {'logit': np.pi ** 2 / 3, 'probit': 1.0, 'cloglog': np.pi ** 2 / 6,
+                     'loglog': np.pi ** 2 / 6}.get(self.model.link)
+            # cauchit: the Cauchy has no variance, so there are no shares.
+            return rows + [('Residual', '', resid)] if resid else None
         if not isinstance(self.model, Lmer):
             return None
         import rpy2.robjects.pandas2ri as p2ri
@@ -2603,7 +2932,9 @@ class Kbstat(CurveMixin):
         if r_obj is not None and len(factors) > 1:
             try:
                 _formula_full = ' * '.join(factors)
-                _emm_full = ro.r('emmeans::emmeans')(r_obj, ro.Formula(f'~{_formula_full}'), type='response')
+                ro.globalenv['kbstat_full_model'] = r_obj
+                _emm_full = ro.r(f'emmeans::emmeans(kbstat_full_model, ~{_formula_full}, '
+                                 f'{self._resp_emm_arg()})')
                 _emm_full_r = ro.r('as.data.frame')(_emm_full)
                 ro.r.assign('._emm_full_tmp', _emm_full_r)
                 for _fc in factors:
@@ -2649,6 +2980,17 @@ class Kbstat(CurveMixin):
         self._emm_df = primary_emm
         self.statistics_table = self._build_statistics_table(factors)
         return self.posthoc_table
+
+    def _resp_emm_arg(self):
+        """The emmeans argument for the values shown in tables and plots.
+
+        The response scale for every family but the ordinal, where there is no
+        single response: there it is the expected category (mode =
+        "mean.class"), sum of k * P(y = k), on the scale of the codes 1..K.
+        The tests stay on the latent scale, emmeans' default for clmm, where
+        a contrast is a log odds ratio.
+        """
+        return 'mode = "mean.class"' if self._family() == 'ordinal' else 'type = "response"'
 
     def _posthoc_averaging_lines(self, entry):
         """Say which factors a 'factor | by' comparison averages over, since
@@ -2743,7 +3085,7 @@ class Kbstat(CurveMixin):
                 _emm = ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var})')
                 ct_adj = p2ri.rpy2py(ro.r('as.data.frame')(ro.r('pairs')(_emm, adjust=adj)))
                 ct_raw = p2ri.rpy2py(_raw_pairs(_emm))
-                _emm_resp = ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var}, type="response")')
+                _emm_resp = ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var}, {self._resp_emm_arg()})')
                 ro.r.assign('._emm_df_tmp', ro.r('as.data.frame')(_emm_resp))
                 ro.r(f'._emm_df_tmp[["{var}"]] <- as.character(._emm_df_tmp[["{var}"]])')
                 emm_df = p2ri.rpy2py(ro.r('._emm_df_tmp'))
@@ -2780,7 +3122,7 @@ class Kbstat(CurveMixin):
                 if averaged:
                     grid = [var] + by_factors
                     ro.r.assign('._emm_by_tmp', ro.r('as.data.frame')(ro.r(
-                        f'emmeans::emmeans(kbstat_cmp_model, ~ {" * ".join(grid)}, type="response")')))
+                        f'emmeans::emmeans(kbstat_cmp_model, ~ {" * ".join(grid)}, {self._resp_emm_arg()})')))
                     for _fc in grid:
                         ro.r(f'._emm_by_tmp[["{_fc}"]] <- as.character(._emm_by_tmp[["{_fc}"]])')
                     emm_df = p2ri.rpy2py(ro.r('._emm_by_tmp'))
@@ -2793,7 +3135,7 @@ class Kbstat(CurveMixin):
                 cma = p2ri.rpy2py(ro.r('as.data.frame')(ro.r('pairs')(_emm_m, adjust=adj)))
                 cmr = p2ri.rpy2py(_raw_pairs(_emm_m))
                 ro.r.assign('._emm_m_tmp', ro.r('as.data.frame')(
-                    ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var}, type="response")')))
+                    ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var}, {self._resp_emm_arg()})')))
                 ro.r(f'._emm_m_tmp[["{var}"]] <- as.character(._emm_m_tmp[["{var}"]])')
                 marg_emm_df = p2ri.rpy2py(ro.r('._emm_m_tmp'))
                 marg_tbl = self._build_posthoc_table(var, [], marg_emm_df, cma, cmr)
@@ -2879,7 +3221,7 @@ class Kbstat(CurveMixin):
         def _bt(val):
             return float(inv(np.array([val]))[0]) if inv is not None else float(val)
 
-        emm_col = next((c for c in ('emmean', 'rate', 'response', 'prob')
+        emm_col = next((c for c in ('emmean', 'mean.class', 'rate', 'response', 'prob')
                         if c in emm_df.columns), emm_df.columns[1])
         lo_col = next((c for c in ('lower.CL', 'lower_CL', 'asymp.LCL') if c in emm_df.columns), None)
         hi_col = next((c for c in ('upper.CL', 'upper_CL', 'asymp.UCL') if c in emm_df.columns), None)
@@ -2998,8 +3340,14 @@ class Kbstat(CurveMixin):
         route silently counted 0 on the Gaussian LMM path and turned every
         fallback effect size into NaN. fixef() serves both engines -- lme4
         returns a plain vector, glmmTMB a list whose conditional component is
-        the fixed-effect one.
+        the fixed-effect one. An ordinal model counts its thresholds too:
+        they are fixed parameters, the intercepts of the cumulative logits.
         """
+        if isinstance(self.model, Clmm):
+            try:
+                return int(len(self.model.coefs))
+            except Exception:
+                return 0
         if r_obj is not None:
             try:
                 return int(ro.r('function(m) { fe <- fixef(m); '
@@ -3520,7 +3868,7 @@ class Kbstat(CurveMixin):
         B, order, positions = res['factor'], res['order'], res['positions']
         if B not in emm.columns:
             return None
-        emm_col = next((c for c in ('emmean', 'rate', 'response', 'prob') if c in emm.columns), None)
+        emm_col = next((c for c in ('emmean', 'mean.class', 'rate', 'response', 'prob') if c in emm.columns), None)
         lo_col = next((c for c in ('lower.CL', 'lower_CL', 'asymp.LCL') if c in emm.columns), None)
         hi_col = next((c for c in ('upper.CL', 'upper_CL', 'asymp.UCL') if c in emm.columns), None)
         if emm_col is None:
@@ -4037,6 +4385,10 @@ class Kbstat(CurveMixin):
                     self._write_posthoc(res.posthoc, d, 'Posthoc')
             if res.statistics is not None:
                 self._write_table(self._disp_cols(res.statistics), d, 'Statistics')
+            if getattr(res, 'probabilities', None) is not None:
+                self._write_table(self._disp_cols(res.probabilities), d, 'Probabilities')
+            if getattr(res, 'fig_proportions', None) is not None:
+                self._write_fig(res.fig_proportions, d, 'Proportions', html=False, tight=True)
             if getattr(res, 'model_comparison', None) is not None and len(res.model_comparison):
                 self._write_table(res.model_comparison, d, 'ModelComparison')
             if res.data is not None:
@@ -4462,6 +4814,7 @@ class Kbstat(CurveMixin):
                 self.fig_data = None
                 return
             self.fig_data = self._build_data_figure(base, x_all[:3], {}, contrasts=None)
+            self._label_ordinal_axes(self.fig_data)
             return
 
         # One comparison plot per requested variable, each with that variable on
@@ -4480,6 +4833,20 @@ class Kbstat(CurveMixin):
                 base, _compare_label(entry), x_ordered, self.contrasts_by_var.get(entry),
                 emm_grid=getattr(self, '_emm_grid_by_entry', {}).get(entry)))
         self.fig_data = figs if figs else None
+        self._label_ordinal_axes(self.fig_data)
+
+    def _label_ordinal_axes(self, figs):
+        """Put the category labels of an ordinal y on the axis of its codes."""
+        labels = getattr(self, '_ordinal_levels', None)
+        if not labels or figs is None:
+            return
+        if all(lab == str(i) for i, lab in enumerate(labels, 1)):
+            return
+        for fig in (figs.values() if isinstance(figs, dict) else [figs]):
+            for ax in getattr(fig, 'axes', []):
+                if ax.get_ylabel() or ax.get_yticks().size:
+                    ax.set_yticks(range(1, len(labels) + 1))
+                    ax.set_yticklabels(labels)
 
     def _intercept_figure(self, base):
         """Data plot of an intercept-only model: one violin of all observations
@@ -4810,7 +5177,7 @@ class Kbstat(CurveMixin):
                             row_mask = row_mask & (emm_df_plot[_ev].astype(str) == str(_el))
                     if row_mask.any():
                         row = emm_df_plot[row_mask].iloc[0]
-                        emm_col = next((c for c in ('emmean', 'rate', 'response', 'prob')
+                        emm_col = next((c for c in ('emmean', 'mean.class', 'rate', 'response', 'prob')
                                         if c in emm_df_plot.columns), None)
                         lo_col  = next((c for c in ('lower.CL', 'lower_CL', 'asymp.LCL')
                                         if c in emm_df_plot.columns), None)
@@ -5292,9 +5659,28 @@ class Kbstat(CurveMixin):
                 ro.r('suppressMessages(library(DHARMa))')
                 ro.globalenv['._kbstat_rmodel'] = r_obj
                 n_sim = self._diagnostic_sims()
+                if isinstance(self.model, Clmm):
+                    # DHARMa cannot simulate from clm/clmm; it is handed draws
+                    # from the fitted category probabilities instead (random
+                    # effects at their conditional modes, as DHARMa does for
+                    # glmmTMB by default). integerResponse randomises within
+                    # a category, which is what makes discrete data give
+                    # uniform residuals under a correct model.
+                    m = self.model
+                    ro.globalenv['._kbstat_ordsim'] = ro.r('matrix')(
+                        ro.FloatVector(m.simulate(n_sim).ravel(order='F')),
+                        nrow=len(m.fits))
+                    ro.globalenv['._kbstat_ordobs'] = ro.FloatVector(m.fits + m.residuals)
+                    ro.globalenv['._kbstat_ordfit'] = ro.FloatVector(m.fits)
+                    dharma = ('{ set.seed(42); DHARMa::createDHARMa(simulatedResponse = '
+                              '._kbstat_ordsim, observedResponse = ._kbstat_ordobs, '
+                              'fittedPredictedResponse = ._kbstat_ordfit, '
+                              'integerResponse = TRUE) }')
+                else:
+                    dharma = (f'DHARMa::simulateResiduals(._kbstat_rmodel, n = {n_sim}, '
+                              'plot = FALSE, seed = 42)')
                 ro.r(f'''
-                ._kbstat_dharma <- DHARMa::simulateResiduals(._kbstat_rmodel, n = {n_sim},
-                                                             plot = FALSE, seed = 42)
+                ._kbstat_dharma <- {dharma}
                 ._kbstat_sc  <- ._kbstat_dharma$scaledResiduals
                 ._kbstat_cap <- ._kbstat_sc <= 0 | ._kbstat_sc >= 1
                 # Randomised (Dunn-Smyth) quantile residuals. The scaled residual
@@ -5378,10 +5764,12 @@ class Kbstat(CurveMixin):
             struct_resid = np.asarray(self.model.residuals, dtype=float)
             self._struct_resid_label = self._resid_label
 
-        if r_obj is not None:
-            self.model.fits = np.array(ro.r('fitted')(r_obj))
-        else:
+        if r_obj is None:
             raise RuntimeError("Unable to find R model, rerun the fit")
+        if not isinstance(self.model, Clmm):
+            # clm/clmm's fitted() is the probability of the observed category;
+            # the wrapper's fits are the expected category, on the scale of y.
+            self.model.fits = np.array(ro.r('fitted')(r_obj))
 
         # Create a 2x3 grid of subplots. Keep the window within a typical laptop
         # screen: 12 x 7.5 in is ~1200 x 750 px at the default 100 dpi.
@@ -6380,6 +6768,12 @@ class Kbstat(CurveMixin):
             if spec and spec[0] == 'constant':
                 d.insert(list(d.columns).index(y) + 1, f'{y}_n', spec[1])
             d = d.drop(columns=_TRIALS_COL)
+        if d is not None and _Y_ORDINAL_LABEL in d.columns:
+            # The categories as in the file, with the code that was fitted.
+            d = d.copy()
+            y = self.options.y
+            d.insert(list(d.columns).index(y) + 1, f'{y}_code', d[y])
+            d[y] = d.pop(_Y_ORDINAL_LABEL)
         if d is not None and _CURVE_NODE in d.columns:
             d = d.drop(columns=[c for c in (_CURVE_NODE, _CURVE_ROW) if c in d.columns])
         if d is None or not getattr(self, '_covariate_originals', None):
@@ -6839,6 +7233,9 @@ class Kbstat(CurveMixin):
             # by either neighbour. glmmTMB estimates p; it is reported in
             # Summary.txt, since the family is only as good as that estimate.
             'tweedie':          'tweedie',
+            # Ordered categories (ratings, scales): cumulative link model with
+            # proportional odds, fitted by ordinal::clmm / clm, not glmmTMB.
+            'ordinal':          'ordinal',
         }
         return mapping.get(self.options.distribution.lower(), 'gaussian')
 
@@ -6939,6 +7336,8 @@ class Kbstat(CurveMixin):
         Reports what was fitted, not what was asked for, which for one family
         are different things -- see _SUBSTITUTED_LINKS.
         """
+        if isinstance(self.model, Clmm):
+            return self.model.link
         r_obj = getattr(self.model, 'r_model', getattr(self.model, 'model_obj', None))
         if r_obj is None:
             return ''
@@ -6972,6 +7371,10 @@ class Kbstat(CurveMixin):
         Empty for an identity link, where the two scales coincide.
         """
         link = self._fitted_link()
+        if isinstance(self.model, Clmm):
+            return ['  emm_1, emm_2 and diff are expected categories (see ORDINAL MODEL);',
+                    '  t, df and p come from the contrast on the latent scale, so t is not',
+                    '  diff divided by its standard error.']
         if not link or link == 'identity':
             return []
         out = [
@@ -6994,7 +7397,10 @@ class Kbstat(CurveMixin):
         """
         out = []
         if 'SMD' in ph.columns:
-            if not np.isfinite(self._total_sd()):
+            if isinstance(self.model, Clmm):
+                out.append('  SMD is Cohen\'s d on the latent scale: |latent difference| / latent SD')
+                out.append('  (random-effect variances plus the residual the link fixes).')
+            elif not np.isfinite(self._total_sd()):
                 out.append('  SMD is approximated from the contrast F (no residual SD on the link scale).')
             elif isinstance(self.model, Lmer):
                 out.append('  SMD is Cohen\'s d: |difference| / SD of y around the fixed effects (every')
@@ -7313,6 +7719,9 @@ class Kbstat(CurveMixin):
             return 'REML (lme4::lmer)'
         if isinstance(self.model, Lm):
             return 'OLS (stats::lm)'
+        if isinstance(self.model, Clmm):
+            return ('ML, Laplace (ordinal::clmm)' if self.model.has_random
+                    else 'ML (ordinal::clm)')
         if self.model is not None:
             return 'ML (glmmTMB)'
         return override or 'unknown'
@@ -7367,6 +7776,7 @@ class Kbstat(CurveMixin):
         lines += self._trials_note()
         lines += self._offset_note()
         lines.append('')
+        lines += self._ordinal_note()
 
         # --- Non-convergence, first: everything below rests on the fit ---
         _conv = getattr(getattr(self, 'model', None), 'convergence_problem', None)
@@ -8051,6 +8461,12 @@ class Kbstat(CurveMixin):
                       '  on the value of the slope variable.']
         if self.options.y_transform:
             lines += ['  Variances are on the transformed scale (y_transform).']
+        if isinstance(self.model, Clmm):
+            lines += textwrap.wrap(
+                'Variances are on the latent scale of the ordinal model; the residual '
+                f'is fixed by the {self.model.link} link '
+                + {'logit': '(pi^2 / 3), ', 'probit': '(1), '}.get(self.model.link, '(pi^2 / 6), ')
+                + 'not estimated.', width=72, initial_indent='  ', subsequent_indent='  ')
         lines.append('')
         return lines
 
@@ -8085,7 +8501,7 @@ class Kbstat(CurveMixin):
             if not mask.any():
                 return none
             row = emm_src[mask].iloc[0]
-            emm_col = next((c for c in ('emmean', 'rate', 'response', 'prob')
+            emm_col = next((c for c in ('emmean', 'mean.class', 'rate', 'response', 'prob')
                             if c in emm_src.columns), None)
             if emm_col is None:
                 return none
@@ -9012,11 +9428,13 @@ _PER_Y_OPTIONS = ('distribution', 'link', 'constraints', 'offset', 'y_transform'
 _TRIALS_COL = '.kbstat_trials'
 # Column holding y as counted, before _apply_trials makes it the proportion.
 _Y_SUCCESSES = '.kbstat_successes'
+# Column holding an ordinal y as in the file, before _apply_ordinal codes it 1..K.
+_Y_ORDINAL_LABEL = '.kbstat_y_label'
 
 _ENUM_OPTIONS = {
     'distribution':       ('normal', 'gaussian', 'binomial', 'poisson',
                            'negative_binomial', 'gamma', 'inverse_gaussian',
-                           'tweedie', 'beta_binomial'),
+                           'tweedie', 'beta_binomial', 'ordinal'),
     'plot_style':         ('violin', 'bar', 'auto'),
     'figure_display':     ('save_only', 'show_close', 'show_keep'),
     'x_label':            ('variable_below_levels', 'variable_equals_level',

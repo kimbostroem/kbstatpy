@@ -455,7 +455,7 @@ pkgs <- c(
     "lme4", "lmerTest", "glmmTMB", "emmeans", "pbkrtest", "DHARMa",
     "tibble", "broom", "broom.mixed",
     "report", "see", "parameters", "performance",
-    "effectsize", "insight", "datawizard", "bayestestR"
+    "effectsize", "insight", "datawizard", "bayestestR", "ordinal"
 )
 
 # R prompts to create a personal library on first use, which a non-interactive

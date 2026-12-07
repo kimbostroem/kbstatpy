@@ -81,7 +81,7 @@ def test_provenance_lines():
     assert line(s, 'Software') == f'kbstatpy {__version__} (released {__release_date__})', line(s, 'Software')
     assert re.fullmatch(r'y1 > -1 \(\d+ of 30 rows excluded\)', line(s, 'Constraints') or ''), s[:1200]
     assert line(s, 'Dispersion formula') == '~ grp', s[:1500]
-    assert re.match(r'R \d+\.\d+\.\d+; glmmTMB [\d.-]+, emmeans [\d.-]+, lme4 [\d.-]+$',
+    assert re.match(r'R \d+\.\d+\.\d+; glmmTMB [\d.-]+, emmeans [\d.-]+, lme4 [\d.-]+(, ordinal [\d.-]+)?$',
                     line(s, 'R and packages') or ''), line(s, 'R and packages')
     assert line(s, 'Script') == 'test_summary_evaluated.py', line(s, 'Script')
     order = [s.index(f'  {k}') for k in ('Software', 'R and packages', 'Evaluated', 'Script',

@@ -302,6 +302,9 @@ class CurveMixin:
     def _compute_curve(self):
         """The curve analysis for one dependent variable."""
         from pymer4.models import lmer as Lmer
+        if self._family() == 'ordinal':
+            raise ValueError("options.curve cannot be used with distribution = "
+                             "'ordinal': not available for ordinal models.")
         self._load_data()
         self._apply_rename()
         self._check_y_exists()

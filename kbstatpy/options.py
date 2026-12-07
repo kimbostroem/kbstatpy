@@ -268,6 +268,11 @@ class KbstatOptions:
     # variable in the subject (here options.id = 'subject/trial'), and
     # options.trial, nested and trials are refused with that hint.
     binomial_n: object = ''
+    # The categories of an ordinal y (distribution = 'ordinal'), lowest first:
+    # a list or a comma-separated string, e.g. 'never, sometimes, often'. Needed
+    # when y holds text; numbers are ordered by value without it. Every value
+    # of y must be one of them. '' (default) = the values of y in numeric order.
+    y_levels: object = ''
     # Dispersion model for the glmmTMB families (Gamma, inverse Gaussian, etc.):
     # the right-hand side of glmmTMB's dispformula. '' (default) = constant
     # dispersion (~1). Give a factor name, e.g. 'JointGroup', to let the
