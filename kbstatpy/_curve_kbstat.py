@@ -446,7 +446,7 @@ class CurveMixin:
         return lab
 
     def _curve_summary_text(self):
-        from kbstatpy import __version__
+        from kbstatpy import _VERSION as __version__
         cr = self.curve_result
         col = self._disp(cr['column'])
         unit = ' %' if cr.get('positions_source') == 'positions 0 to 100 %' else ''

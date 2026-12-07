@@ -7355,7 +7355,7 @@ class Kbstat(CurveMixin):
         sep = '=' * 70
 
         # --- Header --- (version read live from the package single source of truth)
-        from kbstatpy import __version__ as _kbstatpy_version, __release_date__ as _kbstatpy_date
+        from kbstatpy import _VERSION as _kbstatpy_version, _RELEASE_DATE as _kbstatpy_date
         lines += [sep, f'kbstatpy {_kbstatpy_version} — Analysis Summary', sep, '']
 
         # --- Formula ---

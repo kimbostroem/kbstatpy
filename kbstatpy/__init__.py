@@ -45,13 +45,20 @@ from ._scriptdir import chdir, script_dir  # noqa: E402
 from .options import KbstatOptions   # noqa: E402
 from .kbstat import Kbstat           # noqa: E402
 from ._update import update          # noqa: E402
+from ._info import info              # noqa: E402
 
 _openrlib_log.setLevel(_level)
 
 __version__ = "1.62.1"
 __release_date__ = "2026-12-07"    # bumped with __version__ at every release
-__all__ = ["Kbstat", "KbstatOptions", "chdir", "script_dir", "update",
-           "__version__", "__release_date__"]
+# Private copies, taken before any user code runs. Reports (Summary.txt) read
+# these, so assigning to kbstatpy.version or kbstatpy.__version__ changes only
+# that name, never the version a report says ran. The literals above stay the
+# source: the build and the update notice of every installation read them.
+_VERSION, _RELEASE_DATE = __version__, __release_date__
+version = __version__              # the running version, for people
+__all__ = ["Kbstat", "KbstatOptions", "chdir", "script_dir", "update", "info",
+           "version", "__version__", "__release_date__"]
 
 if _ANNOUNCE:
     print(f'kbstatpy {__version__} ready ({_time.monotonic() - _t0:.0f} s).', flush=True)
