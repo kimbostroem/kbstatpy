@@ -313,6 +313,11 @@ echo "  kbstatpy and Python packages installed."
 echo ""
 echo "[3/5] Installing R packages..."
 
+# Minimum versions, if any, from this checkout's kbstatpy/r_requirements.txt:
+# a package older than its minimum is updated, so running the installer again
+# after `git pull` (or kbstatpy.update()) brings R up to what kbstatpy needs.
+export KBSTATPY_R_REQUIREMENTS="${KBSTATPY_R_REQUIREMENTS:-$SCRIPT_DIR/kbstatpy/r_requirements.txt}"
+
 Rscript -e '
 # warn=1 so a failing package is named where it fails. The default (warn=0)
 # defers the warnings to the end of the script, where they arrive as a bare
@@ -338,25 +343,46 @@ repos <- getOption("repos")
 repos <- repos[!is.na(repos) & nzchar(repos) & repos != "@CRAN@"]
 if (length(repos) == 0) repos <- c(CRAN = "https://cloud.r-project.org")
 
+# Packages older than the minimum kbstatpy asks for ("glmmTMB >= 1.1.10").
+min_versions <- function() {
+    f <- Sys.getenv("KBSTATPY_R_REQUIREMENTS")
+    if (!nzchar(f) || !file.exists(f)) return(character(0))
+    lines <- trimws(sub("#.*", "", readLines(f, warn = FALSE)))
+    m <- regmatches(lines, regexec("^([A-Za-z0-9.]+)\\s*>=\\s*([0-9][0-9.-]*)$", lines))
+    m <- Filter(length, m)
+    setNames(vapply(m, `[`, "", 3), vapply(m, `[`, "", 2))
+}
+too_old <- function(mins) {
+    old <- vapply(names(mins), function(p) {
+        v <- tryCatch(packageVersion(p), error = function(e) NULL)
+        !is.null(v) && v < package_version(mins[[p]])
+    }, logical(1))
+    names(mins)[old]
+}
+mins <- min_versions()
+
 missing <- pkgs[!pkgs %in% installed.packages()[, "Package"]]
-if (length(missing) > 0) {
-    cat("Installing R packages:", paste(missing, collapse=", "), "\n")
+outdated <- too_old(mins)
+todo <- unique(c(missing, outdated))
+if (length(todo) > 0) {
+    if (length(missing) > 0) cat("Installing R packages:", paste(missing, collapse=", "), "\n")
+    if (length(outdated) > 0) cat("Updating R packages older than kbstatpy needs:", paste(outdated, collapse=", "), "\n")
     cat("Repositories:", paste(repos, collapse=", "), "\n")
     # Deliberately not quiet: on Linux these build from source, and the compiler
     # output is the only place that says why a build failed. It was quiet, and a
     # DHARMa failure in CI was undiagnosable as a result.
-    install.packages(missing, repos=repos)
+    install.packages(todo, repos=repos)
 
     # install.packages() only warns when a package fails and Rscript still exits
     # 0, so without this re-check a missing package surfaced much later as an
     # unrelated-looking R error during the first analysis.
-    still <- missing[!missing %in% installed.packages()[, "Package"]]
+    still <- c(missing[!missing %in% installed.packages()[, "Package"]], too_old(mins))
     if (length(still) > 0) {
-        cat("ERROR: these R packages failed to install:", paste(still, collapse=", "), "\n")
+        cat("ERROR: these R packages failed to install or update:", paste(still, collapse=", "), "\n")
         quit(status = 1)
     }
 } else {
-    cat("All R packages already installed.\n")
+    cat("All R packages already installed and recent enough.\n")
 }
 ' || {
     echo ""
@@ -388,9 +414,17 @@ if [[ "$(uname)" == "Darwin" ]]; then
         SYMLINK_PATH="$R_VERSIONS_DIR/$COMPILED_AGAINST"
         if [[ ! -e "$SYMLINK_PATH" ]]; then
             echo "  rpy2 was compiled against R $COMPILED_AGAINST but R $CURRENT_R is installed."
-            echo "  Creating compatibility symlink (requires sudo)..."
-            sudo ln -sf "$CURRENT_R_PATH" "$SYMLINK_PATH"
-            echo "  Symlink created: $SYMLINK_PATH -> $CURRENT_R_PATH"
+            if [[ -n "${KBSTATPY_NONINTERACTIVE:-}" ]]; then
+                # Run by kbstatpy.update() from a notebook: nobody can type a
+                # sudo password there, and a waiting sudo would hang the cell.
+                echo "  The compatibility symlink needs sudo, which cannot ask for a password here."
+                echo "  Run this installer once in a terminal to create it:"
+                echo "    bash $SCRIPT_DIR/install_mac_linux.sh"
+            else
+                echo "  Creating compatibility symlink (requires sudo)..."
+                sudo ln -sf "$CURRENT_R_PATH" "$SYMLINK_PATH"
+                echo "  Symlink created: $SYMLINK_PATH -> $CURRENT_R_PATH"
+            fi
         else
             echo "  Compatibility symlink already exists."
         fi

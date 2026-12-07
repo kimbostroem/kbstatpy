@@ -479,28 +479,54 @@ repos <- getOption("repos")
 repos <- repos[!is.na(repos) & nzchar(repos) & repos != "@CRAN@"]
 if (length(repos) == 0) repos <- c(CRAN = "https://cloud.r-project.org")
 
+# Packages older than the minimum kbstatpy asks for ("glmmTMB >= 1.1.10"),
+# from kbstatpy/r_requirements.txt: running the installer again updates them.
+min_versions <- function() {
+    f <- Sys.getenv("KBSTATPY_R_REQUIREMENTS")
+    if (!nzchar(f) || !file.exists(f)) return(character(0))
+    lines <- trimws(sub("#.*", "", readLines(f, warn = FALSE)))
+    m <- regmatches(lines, regexec("^([A-Za-z0-9.]+)\\s*>=\\s*([0-9][0-9.-]*)$", lines))
+    m <- Filter(length, m)
+    setNames(vapply(m, `[`, "", 3), vapply(m, `[`, "", 2))
+}
+too_old <- function(mins) {
+    old <- vapply(names(mins), function(p) {
+        v <- tryCatch(packageVersion(p), error = function(e) NULL)
+        !is.null(v) && v < package_version(mins[[p]])
+    }, logical(1))
+    names(mins)[old]
+}
+mins <- min_versions()
+
 missing <- pkgs[!pkgs %in% installed.packages()[, "Package"]]
-if (length(missing) > 0) {
-    cat("Installing R packages:", paste(missing, collapse = ", "), "\n")
+outdated <- too_old(mins)
+todo <- unique(c(missing, outdated))
+if (length(todo) > 0) {
+    if (length(missing) > 0) cat("Installing R packages:", paste(missing, collapse = ", "), "\n")
+    if (length(outdated) > 0) cat("Updating R packages older than kbstatpy needs:", paste(outdated, collapse = ", "), "\n")
     cat("Library:", lib, "\n")
     cat("Repositories:", paste(repos, collapse = ", "), "\n")
     # Not quiet: when a package does fail, its own output is the only thing that
     # says why, and the installer stops with a message that points at it.
-    install.packages(missing, lib = lib, repos = repos)
+    install.packages(todo, lib = lib, repos = repos)
 
     # install.packages() only warns on failure and Rscript still exits 0, so a
     # package with no Windows binary would install "successfully" and then blow
     # up at analysis time. Re-check instead of trusting the exit status.
-    still <- missing[!missing %in% installed.packages()[, "Package"]]
+    still <- c(missing[!missing %in% installed.packages()[, "Package"]], too_old(mins))
     if (length(still) > 0) {
-        cat("ERROR: these R packages failed to install:", paste(still, collapse = ", "), "\n")
+        cat("ERROR: these R packages failed to install or update:", paste(still, collapse = ", "), "\n")
         quit(status = 1)
     }
 } else {
-    cat("All R packages already installed.\n")
+    cat("All R packages already installed and recent enough.\n")
 }
 '@
 
+# Minimum R package versions of this checkout, read by the R code above.
+if (-not $env:KBSTATPY_R_REQUIREMENTS) {
+    $env:KBSTATPY_R_REQUIREMENTS = Join-Path $PSScriptRoot 'kbstatpy\r_requirements.txt'
+}
 $rScriptFile = Join-Path $env:TEMP 'kbstatpy_install_r.R'
 Set-Content -Path $rScriptFile -Value $rCode -Encoding ASCII
 try {

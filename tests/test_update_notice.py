@@ -57,9 +57,11 @@ def test_a_newer_release_is_announced():
     assert out.index(' ready (') < out.index('is available'), out
 
 
-def test_on_a_jupyterhub_the_notice_gives_the_install_line():
-    out = _import(_version_file('99.0.0'), JUPYTERHUB_USER='student')
-    assert 'install_jupyterhub.sh' in out and 'Restart Kernel' in out, out
+def test_the_notice_points_at_update():
+    # Everywhere, the hub included: kbstatpy.update() replaced the terminal line.
+    for extra in ({}, {'JUPYTERHUB_USER': 'student'}):
+        out = _import(_version_file('99.0.0'), **extra)
+        assert 'kbstatpy.update()' in out and 'Restart Kernel' in out, (extra, out)
 
 
 def test_the_current_or_an_older_version_is_not_announced():

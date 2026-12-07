@@ -1,0 +1,27 @@
+# R packages kbstatpy needs, one per line: the name, optionally ">= version".
+#
+# The installers install every package listed here, and update every one that
+# is older than its minimum. kbstatpy.update() reads this file from the newly
+# installed release and reruns the installer when an R package is missing or
+# too old. So when a release starts to depend on a newer R package, raise its
+# minimum here; nothing else needs to change.
+#
+# tests/test_r_requirements.py checks that the three installers list exactly
+# these packages.
+lme4
+lmerTest
+glmmTMB
+emmeans
+pbkrtest
+DHARMa
+tibble
+broom
+broom.mixed
+report
+see
+parameters
+performance
+effectsize
+insight
+datawizard
+bayestestR

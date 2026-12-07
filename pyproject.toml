@@ -42,7 +42,7 @@ test = ["pyyaml"]
 packages = ["kbstatpy"]
 
 [tool.setuptools.package-data]
-kbstatpy = ["fonts/*.otf", "fonts/*.txt"]
+kbstatpy = ["fonts/*.otf", "fonts/*.txt", "r_requirements.txt"]
 
 [tool.setuptools.dynamic]
 version = { attr = "kbstatpy.__version__" }

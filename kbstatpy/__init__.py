@@ -44,12 +44,13 @@ _openrlib_log.setLevel(_logging.ERROR)
 from ._scriptdir import chdir, script_dir  # noqa: E402
 from .options import KbstatOptions   # noqa: E402
 from .kbstat import Kbstat           # noqa: E402
+from ._update import update          # noqa: E402
 
 _openrlib_log.setLevel(_level)
 
 __version__ = "1.62.1"
 __release_date__ = "2026-12-07"    # bumped with __version__ at every release
-__all__ = ["Kbstat", "KbstatOptions", "chdir", "script_dir",
+__all__ = ["Kbstat", "KbstatOptions", "chdir", "script_dir", "update",
            "__version__", "__release_date__"]
 
 if _ANNOUNCE:

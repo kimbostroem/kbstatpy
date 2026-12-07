@@ -35,6 +35,31 @@ PKGS="python=3.12 pip ipykernel rpy2 r-base r-lme4 r-lmertest r-glmmtmb r-emmean
       r-pbkrtest r-dharma r-tibble r-broom r-broom.mixed r-report r-see r-parameters
       r-performance r-effectsize r-insight r-datawizard r-bayestestr"
 
+# Minimum R package versions of the newest release, from kbstatpy/r_requirements.txt:
+# "glmmTMB >= 1.1.10" turns "r-glmmtmb" into "r-glmmtmb>=1.1.10" (conda writes
+# R's 1.1-37 as 1.1_37), so running this again also updates an R package that
+# has become too old. KBSTATPY_R_REQUIREMENTS names a local file instead (the
+# tests use one); without either, the list stays as it is.
+REQ_URL="https://raw.githubusercontent.com/kimbostroem/kbstatpy/master/kbstatpy/r_requirements.txt"
+apply_r_minimums() {
+    local reqs name op ver pkg
+    if [ -n "${KBSTATPY_R_REQUIREMENTS:-}" ]; then
+        reqs=$(cat "$KBSTATPY_R_REQUIREMENTS" 2>/dev/null)
+    else
+        reqs=$(curl -fsSL "$REQ_URL" 2>/dev/null)
+    fi
+    # shellcheck disable=SC2086  # collapse the list to single spaces on purpose
+    PKGS=" $(echo $PKGS) "
+    while read -r name op ver _; do
+        case "$name" in ''|\#*) continue ;; esac
+        [ "$op" = ">=" ] && [ -n "$ver" ] || continue
+        pkg="r-$(echo "$name" | tr '[:upper:]' '[:lower:]')"
+        PKGS="${PKGS/ $pkg / $pkg>=${ver//-/_} }"
+    done <<< "$(echo "$reqs" | sed 's/#.*//')"
+    PKGS="${PKGS# }"; PKGS="${PKGS% }"
+}
+apply_r_minimums
+
 START=$(date +%s)
 step() { echo; echo "==> [$1/5] $2"; }
 echo "=================================================================="
