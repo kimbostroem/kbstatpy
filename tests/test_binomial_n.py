@@ -13,9 +13,9 @@ and differ from a fit that ignores n), the formula spelling cbind(k, n - k)
 meaning the same model, a constant n meaning the same as a column of it,
 per-y trials reaching only their own y, the impossible inputs (k > n, a
 fractional count, a missing n) stopping the run instead of being fitted, the
-exported data keeping the counts, options.trial / nested (MATLAB kbstat's
-nesting option, here options.id = 'subject/trial') and the near miss
-options.trials being refused rather than silently ignored, and the binomial's overdispersion being
+exported data keeping the counts, options.trial (MATLAB kbstat's nesting
+option, here options.nested) and the near miss options.trials being refused
+rather than silently ignored, and the binomial's overdispersion being
 pointed out in Summary.txt, since nothing else shows it -- computed from the
 fit's own Pearson residuals, not the simulated ones the diagnostics leave
 behind, which made it vary between runs.
@@ -214,8 +214,7 @@ def test_impossible_inputs_are_errors():
                    formula='cbind(hits, n - hits) ~ grp + (1 | subject)'), 'one place only'),
              # MATLAB kbstat's nesting option, and the near miss of binomial_n:
              # an unknown name is otherwise kept without a word.
-             (dict(trial='rep'), "options.id = 'subject/trial'"),
-             (dict(nested='rep'), "options.id = 'subject/trial'"),
+             (dict(trial='rep'), 'options.nested'),
              (dict(binomial_n='', trials='n'), 'options.binomial_n'))
     for kw, word in cases:
         try:

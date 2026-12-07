@@ -784,10 +784,14 @@ The one case where the nested term is **required**, not an empirical choice: eac
 `(1 | subject)` alone treats the trials as independent repetitions of the condition. The fixed effect is then tested against the trial-to-trial scatter instead of against how much the condition effect varies between subjects, the denominator degrees of freedom grow with the number of trials rather than the number of subjects, and the p-values come out too small. This is pseudo-replication. Give every subject-condition cell its own intercept:
 
 ```python
-options.x  = 'session'
-options.id = 'subject/session'   # y ~ session + (1 | subject/session)
+options.x      = 'session'
+options.id     = 'subject'
+options.nested = 'session'       # y ~ session + (1 | subject/session)
                                  #   = (1 | subject) + (1 | subject:session)
+                                 # the same as options.id = 'subject/session'
 ```
+
+What is nested is the condition, not the trial number: the trials of one cell are its replicates, and their scatter is the residual. With **one** row per subject and condition there is nothing to nest, since a subject-condition intercept would be the residual itself; `id = 'subject'` is then the model (the paired t-test, or the repeated-measures ANOVA), and kbstatpy stops with that explanation rather than fit it. The exception is a Poisson count or a binomial with `binomial_n`: they have no residual variance of their own, so there the cell intercept is identified and absorbs overdispersion.
 
 The condition appears twice, as the fixed effect and inside the grouping term, and that is intended: the fixed effect estimates the mean shift between conditions, the `subject:session` intercepts the subject-specific deviations from it, and those deviations are the error the shift is tested against. With a two-level condition the Kenward-Roger degrees of freedom then come out close to the number of subjects minus one, as in a paired t-test on the subject means. With several trials per cell this is the mixed-model counterpart of the classical `Error(subject/session)` stratum of a repeated-measures ANOVA (see [Demo 4](#repeated-measures-anova-demo-4)).
 

@@ -822,6 +822,7 @@ class Kbstat(CurveMixin):
         # x_order was never applied and levels came out in data order.
         if o.formula:
             self._backfill_options_from_formula(o.formula)
+        self._resolve_nested()
         self._normalize_per_y_options()
         self._normalize_wide2long()
         self._normalize_curve()
@@ -1116,20 +1117,23 @@ class Kbstat(CurveMixin):
 
     #: Option names that kbstatpy does not have and that would otherwise be
     #: accepted without a word (KbstatOptions takes any attribute), with what
-    #: to use instead. The MATLAB kbstat's options.trial (alias nested) nested
-    #: a trial variable in the subject; 'trials' is the near miss of
+    #: to use instead. The MATLAB kbstat's options.trial nested a trial
+    #: variable in the subject (its alias nested is kbstatpy's option, for
+    #: the factor that should be nested); 'trials' is the near miss of
     #: binomial_n, which means something else entirely.
     _REFUSED_OPTIONS = {
-        'trial':  "a trial variable nested in the subject is written "
-                  "options.id = 'subject/trial' in kbstatpy",
-        'nested': "a trial variable nested in the subject is written "
-                  "options.id = 'subject/trial' in kbstatpy",
-        'trials': "a trial variable nested in the subject is written "
-                  "options.id = 'subject/trial'",
+        'trial':  "a factor nested in the subject is options.nested, and "
+                  "with several trials per subject and condition it is the "
+                  "condition that is nested (nested = 'session'), not the "
+                  "trial number",
+        'trials': "a factor nested in the subject is options.nested, and "
+                  "with several trials per subject and condition it is the "
+                  "condition that is nested (nested = 'session'), not the "
+                  "trial number",
     }
 
     def _refuse_trial_options(self):
-        """Stop on options.trial / nested / trials rather than ignore them.
+        """Stop on options.trial / trials rather than ignore them.
 
         Set from MATLAB habit, they were silently dropped and the trials fitted
         as independent rows, the pseudo-replication the option existed to
@@ -1143,6 +1147,113 @@ class Kbstat(CurveMixin):
                 f"options.{name} is not a kbstatpy option: {hint}. The number of "
                 "trials of a binomial outcome (y successes out of n) is "
                 "options.binomial_n.")
+
+    def _nesting_in_id(self):
+        """(outer, inner) of the nesting id already holds, or None.
+
+        Reads both of lme4's spellings: 'subject/session', and the expanded
+        'subject, subject:session' that a formula with (1 | subject) +
+        (1 | subject:session) leaves in options.id.
+        """
+        groups = self._id_groups()
+        if not groups:
+            return None
+        g0 = groups[0]
+        if '/' in g0:
+            outer, inner = g0.split('/', 1)
+            return outer.strip(), inner.strip()
+        for g in groups[1:]:
+            if g.replace(' ', '').startswith(g0.replace(' ', '') + ':'):
+                return g0, g.split(':', 1)[1].strip()
+        return None
+
+    def _resolve_nested(self):
+        """Write options.nested into options.id, or read it back from there.
+
+        nested is a spelling of id = 'subject/<factor>', not a second
+        mechanism: once it is in id, the formula, the categorical cast, the
+        missing-value drop and the checks all treat it as they treat id. Runs
+        on every normalisation, so it must accept its own result.
+        """
+        o = self.options
+        nv = o.nested
+        if nv is None or isinstance(nv, bool):
+            nv = ''
+        if not isinstance(nv, str):
+            raise ValueError(f"options.nested must be the name of a factor, not {nv!r}.")
+        nv = nv.strip()
+        if ',' in nv:
+            raise ValueError(
+                f"options.nested = {nv!r}: name one factor (or one combination "
+                "such as 'condition:time'). Several separate nested terms are "
+                "written out in options.id or options.formula.")
+        have = self._nesting_in_id()
+        if not nv:
+            o.nested = have[1] if have else ''
+            return
+        groups = self._id_groups()
+        if not groups:
+            raise ValueError(
+                f"options.nested = {nv!r} is nested in the grouping factor of "
+                "options.id, which is not set. Set id = 'subject' (or whatever "
+                "identifies the units measured repeatedly).")
+        if have:
+            if have[1].replace(' ', '') != nv.replace(' ', ''):
+                where = 'options.formula' if o.formula else 'options.id'
+                raise ValueError(
+                    f"{where} nests {have[1]!r} in {have[0]!r} and options.nested "
+                    f"is {nv!r}. Set the nesting in one place only.")
+            o.nested = nv
+            return
+        if o.formula:
+            raise ValueError(
+                f"options.nested = {nv!r}, but options.formula decides the random "
+                f"part and has no ({groups[0]} | ...) nesting. Write "
+                f"(1 | {groups[0]}/{nv}) in the formula, or leave nested out.")
+        o.id = ', '.join([f'{groups[0]}/{nv}'] + groups[1:])
+        o.nested = nv
+
+    def _check_nested_cells(self, family, data):
+        """Refuse a nested term that has one row per cell, where it is the residual.
+
+        With one measurement per subject and condition, the subject-condition
+        intercept and the residual are the same quantity. lme4 then stops with
+        "number of levels of each grouping factor must be < number of
+        observations", which says nothing about the design; glmmTMB fits it
+        for a family with a dispersion parameter (gamma, tweedie, ...), where
+        it competes with that parameter and is not really estimated at all.
+        Poisson and binomial with binomial_n have no free dispersion, so there
+        the term is identified and takes up overdispersion; it is left alone.
+        """
+        if family == 'poisson' or (family == 'binomial'
+                                   and _TRIALS_COL in data.columns
+                                   and (data[_TRIALS_COL] > 1).any()):
+            return
+        y = self.options.y
+        rows = data[data[y].notna()] if isinstance(y, str) and y in data.columns else data
+        for g in self._id_groups():
+            if '/' in g:
+                outer, inner = g.split('/', 1)
+                cols = [outer] + re.split(r':', inner)
+            elif ':' in g:
+                outer, inner = g.split(':', 1)
+                cols = re.split(r':', g)
+            else:
+                continue
+            cols = [c.strip() for c in cols]
+            if not cols or not all(c in rows.columns for c in cols) or rows.empty:
+                continue
+            if int(rows.groupby(cols, observed=True).size().max()) > 1:
+                continue
+            outer, inner = outer.strip(), inner.strip()
+            raise UnidentifiableRandomEffects(
+                f"options.id = {self.options.id!r} gives every {outer}-{inner} "
+                f"cell its own random intercept, but each cell has one row here, "
+                f"so that intercept is the residual itself and cannot be "
+                f"estimated. With one measurement per {outer} and {inner}, "
+                f"id = {outer!r} is the model (the paired t-test or "
+                f"repeated-measures ANOVA). Nesting is for several rows per cell, "
+                f"e.g. several trials per {outer} and {inner}.")
 
     def _lift_formula_cbind(self):
         """Read cbind(y, n - y) on the left of options.formula into options.binomial_n.
@@ -1738,6 +1849,7 @@ class Kbstat(CurveMixin):
         link = (self.options.link if self.options.link not in ('auto', '')
                 else self._default_link(family) or 'default')
         self._check_offset(family, link)
+        self._check_nested_cells(family, data_to_use)
         has_random = bool(self._parse_formula(formula)['id'])
         has_slopes = bool(self._parse_formula(formula)['slopes'])
         # Dispersion model (glmmTMB dispformula): normalise the option to a formula.

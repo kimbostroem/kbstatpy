@@ -172,6 +172,15 @@ class KbstatOptions:
     # Random slopes (options.slope) attach to the FIRST grouping factor; the rest
     # get intercepts only.
     id: str = ''
+    # A factor nested in the (first) grouping factor of id: nested = 'session'
+    # with id = 'subject' fits (1 | subject/session), i.e. (1 | subject) +
+    # (1 | subject:session), one intercept per subject and per subject-session
+    # cell. It is what several trials per subject and condition need: without
+    # it the condition is tested against trial-to-trial scatter, and the
+    # p-values are too small (pseudo-replication; see STATISTICAL_NOTES.md).
+    # Name the condition, not the trial number. The same as writing
+    # id = 'subject/session', which sets it too. '' (default) = none.
+    nested: str = ''
     slope: object = ''       # random slope(s) on id (list or comma-separated)
     # Random-effect correlation structure for the slopes. Accepts True, False, or
     # 'auto' (the default).

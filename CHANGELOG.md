@@ -1,5 +1,16 @@
 # Changes
 
+## [1.62.0] - 2026-12-07
+
+### Features
+
+- `nested` names a factor nested in the subject: `nested = 'session'` with `id = 'subject'` fits `(1 | subject/session)`, the same as `id = 'subject/session'`. With several trials per subject and condition, this term is what keeps the condition from being tested against trial-to-trial scatter, with too small p-values.
+
+### Changes
+
+- A nested term with one row per subject and condition now stops with an explanation (it would be the residual; `id = 'subject'` is the model) instead of an R error, and for gamma and similar families instead of a fit that could not estimate it. Poisson and binomial with `binomial_n` are unaffected.
+- `options.trial` points to `nested`.
+
 ## [1.61.1] - 2026-12-07
 
 ### Bugs
