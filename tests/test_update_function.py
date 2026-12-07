@@ -17,6 +17,8 @@ What is guarded:
     starts the installer: on a hub the hub installer for this very environment,
     in a checkout install_mac_linux.sh with this kernel's python3 first on PATH;
   * where no installer can run from inside the session, it says what to do;
+  * without a connection to GitHub it says so and runs nothing; with the newest
+    release installed it skips the reinstall but still checks R;
   * the three installers list exactly the packages of r_requirements.txt, and
     the R and bash code that applies the minimum versions does so.
 
@@ -91,8 +93,9 @@ class Runner:
         return [c for c, _ in self.calls if any(word in part for part in c)]
 
 
-def _update(mod, pkg, runner, hub=False, colab=False):
+def _update(mod, pkg, runner, hub=False, colab=False, latest='9.0.0'):
     mod.PKG_DIR = pkg
+    mod.latest_version = lambda url=None, timeout=None: latest
     mod._rscript = lambda: 'Rscript'
     saved = {k: os.environ.get(k) for k in ('JUPYTERHUB_USER',)}
     os.environ.pop('JUPYTERHUB_USER', None)
@@ -176,13 +179,13 @@ def test_development_checkout_is_left_alone():
 def test_pip_install_is_reinstalled():
     mod = _load()
     root, pkg = _fake_install(git=False)
-    run = Runner(pkg)
+    run = Runner(pkg, new_version='9.0.0')
     ok, out = _update(mod, pkg, run)
     assert ok, out
     pips = [c for c, _ in run.calls if c[:3] == [sys.executable, '-m', 'pip']]
     assert len(pips) == 2 and all(mod.REPO_URL in c for c in pips), pips
     assert '--no-deps' not in pips[0] and '--no-deps' in pips[1], pips
-    assert 'is the newest release' in out, out
+    assert 'updated from 1.0.0 to 9.0.0' in out, out
 
 
 def test_hub_runs_its_installer_for_this_environment():
@@ -234,6 +237,56 @@ def test_failures_are_reported():
     assert not ok and 'git pull failed' in out, out
     ok, out = _update(mod, pkg, Runner(pkg, r_status=1, r_out=''))
     assert ok and 'R packages not checked' in out, out
+
+
+def test_offline_changes_nothing():
+    mod = _load()
+    for git in (True, False):
+        root, pkg = _fake_install(git=git)
+        run = Runner(pkg)
+        ok, out = _update(mod, pkg, run, latest=None)
+        assert not ok and 'Could not reach GitHub' in out and 'Nothing was changed' in out, out
+        assert not run.calls, run.calls
+
+
+def test_current_version_skips_the_reinstall():
+    mod = _load()
+    for git, latest in ((True, '1.0.0'), (False, '1.0.0'), (True, '0.9.0')):
+        # 0.9.0: a development checkout ahead of the newest release is current too
+        root, pkg = _fake_install(git=git)
+        run = Runner(pkg, branch='develop')
+        ok, out = _update(mod, pkg, run, latest=latest)
+        assert ok, (git, latest, out)
+        assert not run.ran('pull') and not run.ran('pip') and not run.ran('rev-parse'), run.calls
+        assert run.ran('Rscript'), 'R not checked'
+        assert 'kbstatpy 1.0.0 is already the newest release, and its R packages are up to date.' in out, out
+
+
+def test_current_version_still_updates_r():
+    mod = _load()
+    root, pkg = _fake_install()
+    run = Runner(pkg, r_out='glmmTMB 1.1.9\nemmeans 2.0.3\n')
+    ok, out = _update(mod, pkg, run, latest='1.0.0')
+    assert ok and not run.ran('pull'), (out, run.calls)
+    assert [c for c, _ in run.calls if c[0] == 'bash'], 'installer did not run'
+    assert 'already the newest release; R packages updated' in out, out
+
+
+def test_installed_but_not_loaded_says_restart():
+    mod = _load()
+    root, pkg = _fake_install(version='1.1.0')
+    fake = types.ModuleType('kbstatpy')
+    fake._VERSION = '1.0.0'
+    saved = sys.modules.get('kbstatpy')
+    sys.modules['kbstatpy'] = fake
+    try:
+        ok, out = _update(mod, pkg, Runner(pkg), latest='1.1.0')
+    finally:
+        if saved is None:
+            sys.modules.pop('kbstatpy', None)
+        else:
+            sys.modules['kbstatpy'] = saved
+    assert ok and 'not loaded yet (this session runs 1.0.0)' in out and 'Restart' in out, out
 
 
 def test_colab_needs_nothing():

@@ -39,6 +39,19 @@ def _as_tuple(version):
     return tuple(int(p) for p in re.findall(r'\d+', version)[:3])
 
 
+def latest_version(url=None, timeout=TIMEOUT):
+    """The newest released version, read from master on GitHub; None when it
+    cannot be read (no network, a proxy, a certificate problem)."""
+    url = url or os.environ.get('KBSTATPY_VERSION_URL') or VERSION_URL
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            text = r.read(65536).decode('utf-8', 'replace')
+        m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.M)
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
+
 class UpdateCheck:
     """Look up the newest version in the background; ask for the notice later."""
 
@@ -49,14 +62,7 @@ class UpdateCheck:
         self._thread.start()
 
     def _fetch(self, url):
-        try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT) as r:
-                text = r.read(65536).decode('utf-8', 'replace')
-            m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.M)
-            if m:
-                self.latest = m.group(1)
-        except Exception:
-            pass
+        self.latest = latest_version(url, TIMEOUT)
 
     def notice(self, installed, wait=1.0):
         """The update notice, or '' when up to date, unknown, or still waiting."""
@@ -255,6 +261,10 @@ def update(run=_run):
     - An installation from GitHub with pip (as on a JupyterHub) is reinstalled.
     - On Colab nothing is needed: every session installs the newest release.
 
+    It first asks GitHub for the newest version. Without a connection it says
+    so and changes nothing; with that version already installed it skips the
+    reinstall and only checks the R packages.
+
     The new release then says which R packages it needs (r_requirements.txt).
     If one is missing or too old, the installer for this platform runs in a
     separate process, which takes a few minutes. On Windows, R packages cannot
@@ -268,9 +278,22 @@ def update(run=_run):
         return True
     before = _read_version(PKG_DIR)
     clone = os.path.dirname(PKG_DIR)
-    ok = _update_clone(clone, run) if kind == 'clone' else _update_pip(run)
-    if not ok:
+    # Ask GitHub first: without a connection nothing can be updated, and that
+    # is said plainly rather than in git's or pip's words; with the newest
+    # release already installed, the reinstall is skipped (every commit on
+    # master is a release with a new number, so equal numbers mean equal code).
+    latest = latest_version(timeout=10)
+    if latest is None:
+        print('Could not reach GitHub (no internet connection?). Nothing was changed.')
         return False
+    try:
+        current = _as_tuple(latest) <= _as_tuple(before)
+    except ValueError:
+        current = False
+    if not current:
+        ok = _update_clone(clone, run) if kind == 'clone' else _update_pip(run)
+        if not ok:
+            return False
     after = _read_version(PKG_DIR)
 
     reqs = read_r_requirements(os.path.join(PKG_DIR, 'r_requirements.txt'))
@@ -291,11 +314,20 @@ def update(run=_run):
             print('The installer did not finish (see above).')
             return False
 
+    # The version this session runs, when kbstatpy is imported: an update
+    # installed earlier but not loaded yet still needs the restart.
+    running = getattr(sys.modules.get('kbstatpy'), '_VERSION', None)
     restart = 'Restart the kernel (Kernel > Restart Kernel) to use it.'
     if after != before:
         print(f'\nkbstatpy updated from {before} to {after}. {restart}')
-    elif short:
-        print(f'\nkbstatpy {after} is the newest release; R packages updated. {restart}')
     else:
-        print(f'\nkbstatpy {after} is the newest release, and its R packages are up to date.')
+        msg = f'\nkbstatpy {after} is already the newest release'
+        if short:
+            msg += f'; R packages updated. {restart}'
+        elif running and running != after:
+            msg += (f', installed but not loaded yet (this session runs {running}). '
+                    f'{restart}')
+        else:
+            msg += ', and its R packages are up to date.'
+        print(msg)
     return True
