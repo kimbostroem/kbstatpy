@@ -1,5 +1,15 @@
 # Changes
 
+## [1.61.1] - 2026-12-07
+
+### Bugs
+
+- `Summary.txt` had no FIXED EFFECTS block for normal models (lm, and lmer with `id`), so a covariate's slope and its sign appeared nowhere. The block is now there for every model, with t and df for normal models; for lmer the df method is the ANOVA's.
+
+### Changes
+
+- Notes under FIXED EFFECTS say how to read it: covariates per SD when `scale_covariates` is on (with the SD to convert to per unit), factors effects-coded (deviation from the mean over levels, not from a reference level), and GLMM estimates on the link scale.
+
 ## [1.61.0] - 2026-12-07
 
 ### Features

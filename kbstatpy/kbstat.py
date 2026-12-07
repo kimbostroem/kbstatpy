@@ -2070,6 +2070,90 @@ class Kbstat(CurveMixin):
                    f'({n_any} comparisons).'))
         return textwrap.wrap(text, width=72, initial_indent='  ', subsequent_indent='  ')
 
+    def _coefficient_table(self):
+        """The fixed-effect coefficients with their tests, or None.
+
+        One layout for every engine: Estimate, Std. Error, the statistic, df
+        where there are any, p, and the term. Up to 1.61.0 only the glmmTMB
+        wrapper supplied this table, so a normal model -- lm or lmer -- had no
+        coefficients in Summary.txt at all: the ANOVA's F and p said a
+        covariate mattered, but not in which direction or by how much.
+
+        For lmer the df come from the same method as the ANOVA, so a one-df
+        coefficient test agrees with its F test (t^2 = F).
+        """
+        model = getattr(self, 'model', None)
+        if model is None:
+            return None
+        if isinstance(model, GlmmTMB):
+            coefs = getattr(model, 'coefs', None)
+            return None if coefs is None else coefs
+        r_obj = getattr(model, 'r_model', None)
+        if r_obj is None:
+            return None
+        try:
+            if isinstance(model, Lmer):
+                method = self._resolve_df_method()
+                if method == 'asymptotic':
+                    # Wald z, as the ANOVA and post-hoc use under this method.
+                    fn = ro.r('''function(m) {
+                        cf <- coef(summary(m))[, 1:2, drop = FALSE]
+                        z <- cf[, 1] / cf[, 2]
+                        out <- data.frame(cf, z, 2 * pnorm(-abs(z)), check.names = FALSE)
+                        names(out) <- c("Estimate", "Std. Error", "z value", "Pr(>|z|)")
+                        out }''')
+                else:
+                    ddf = 'Kenward-Roger' if method == 'kenward-roger' else 'Satterthwaite'
+                    fn = ro.r(f'''function(m) {{
+                        if (!inherits(m, "lmerModLmerTest"))
+                            m <- lmerTest::as_lmerModLmerTest(m)
+                        as.data.frame(coef(summary(m, ddf = "{ddf}")), check.names = FALSE) }}''')
+            else:
+                fn = ro.r('''function(m) {
+                    cf <- as.data.frame(coef(summary(m)), check.names = FALSE)
+                    data.frame(cf[, 1:2, drop = FALSE], df = df.residual(m),
+                               cf[, 3:4, drop = FALSE], check.names = FALSE) }''')
+            from rpy2.robjects import pandas2ri
+            from rpy2.robjects.conversion import localconverter
+            with localconverter(ro.default_converter + pandas2ri.converter):
+                df = ro.conversion.rpy2py(fn(r_obj))
+        except Exception:
+            return None
+        df = pd.DataFrame(df)
+        df['term'] = list(df.index)
+        return df.reset_index(drop=True)
+
+    def _coefficient_notes(self):
+        """How to read FIXED EFFECTS: units of the covariates, factor coding,
+        scale of the estimates. Each is a way the bare numbers mislead."""
+        out = []
+        family = self._family()
+        if family != 'gaussian' or self.options.y_transform:
+            scale = (f'the {self._fitted_link() or "link"} scale' if family != 'gaussian'
+                     else 'the scale of y_transform')
+            out.append(f'  Estimates are on {scale}, as the model is fitted.')
+        if self.options.x:
+            out.append('  Factors are effects-coded (contr.sum): Factor1, Factor2, ... are the')
+            out.append('  levels in order, each as its deviation from the unweighted mean over')
+            out.append('  all levels, not from a reference level; the last level is minus the')
+            out.append('  sum of the others.')
+        covs = [c for c in (self.options.covariate or [])
+                if self.data is not None and c in self.data.columns
+                and pd.api.types.is_numeric_dtype(self.data[c])]
+        scaled = list(getattr(self, '_scaled_covariates', []) or [])
+        if scaled:
+            sds = ', '.join(
+                f'{self._disp(c)} SD = {float(self._covariate_originals[c].std()):.4g}'
+                for c in scaled if c in getattr(self, '_covariate_originals', {}))
+            out.append('  Covariates scaled to z-scores (scale_covariates = True): estimates')
+            out.append('  are per SD, the intercept is at the covariate means. Per unit, divide')
+            out.append(f'  a linear term by its SD ({sds}).')
+        unscaled = [c for c in covs if c not in scaled]
+        if unscaled:
+            out.append('  Covariates in their own units: '
+                       + ', '.join(self._disp(c) for c in unscaled) + '.')
+        return out
+
     def _df_method_label(self):
         """Human-readable denominator-df method, for reporting in Summary.txt."""
         return {
@@ -7300,16 +7384,15 @@ class Kbstat(CurveMixin):
         lines.append('')
 
         # --- Fixed effects ---
-        if hasattr(self.model, 'coefs') and self.model.coefs is not None:
-            coef_df = self.model.coefs
-            if hasattr(coef_df, 'to_pandas'):
-                coef_df = coef_df.to_pandas()
+        coef_df = self._coefficient_table()
+        if coef_df is not None:
             coef_df = coef_df.copy()
             if 'term' in coef_df.columns:
                 coef_df['term'] = coef_df['term'].map(self._disp_term)
             else:
                 coef_df.index = [self._disp_term(t) for t in coef_df.index]
-            lines += ['FIXED EFFECTS', '-------------', coef_df.to_string(), '']
+            lines += ['FIXED EFFECTS', '-------------', coef_df.to_string()]
+            lines += self._coefficient_notes() + ['']
 
         # --- ANOVA table ---
         if self.anova_table is not None and self.intercept_test is not None:
