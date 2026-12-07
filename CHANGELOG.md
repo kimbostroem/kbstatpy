@@ -1,10 +1,10 @@
 # Changes
 
-## [Unreleased]
+## [1.63.0] - 2026-12-07
 
 ### Features
 
-- `kbstatpy.update()` updates kbstatpy from a notebook cell or a script: `git pull` on a checkout of master, a reinstall where pip installed it. If the new release needs an R package that is missing or too old, it reruns the installer. Offline, or already current, it changes nothing. Restart the kernel afterwards. The update notice points to it.
+- `kbstatpy.update()` updates kbstatpy from a notebook cell or a script: `git pull` on a checkout of master, a reinstall where pip installed it. It reruns the installer if the new release needs a missing or newer R package. Offline, or already current, it changes nothing. Restart the kernel afterwards.
 - The installers also update R packages older than kbstatpy needs (`kbstatpy/r_requirements.txt`), so running one again brings R up to date.
 - `kbstatpy.version` gives the running version. `kbstatpy.info()` prints it with its release date, how kbstatpy is installed, and the Python, R and R packages in use, for pasting into a request for help.
 
