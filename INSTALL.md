@@ -72,7 +72,7 @@ import kbstatpy
 kbstatpy.update()
 ```
 
-then restart the kernel (*Kernel → Restart Kernel*), since the running session keeps the old code. `kbstatpy.version` shows the version that is running; `kbstatpy.info()` also says when a newer one is installed but not loaded yet. A checkout of `master` is updated with `git pull`; a checkout on another branch, or with local changes, is left alone with a message. If the new release needs an R package that is missing or too old, `update()` runs the installer for you in a separate process, which takes a few minutes. On Windows it cannot do that while R has the packages loaded: close Python and run `install_windows.ps1` again. Running the installer again by hand works everywhere too.
+then restart the kernel (*Kernel → Restart Kernel*), since the running session keeps the old code. `kbstatpy.version` shows the version that is running; `kbstatpy.info()` also says when a newer one is installed but not loaded yet. It first asks GitHub for the newest version: without an internet connection it says so and changes nothing, and if that version is already installed it only checks the R packages. A checkout of `master` is updated with `git pull`; a checkout on another branch, or with local changes, is left alone with a message. If the new release needs an R package that is missing or too old, `update()` runs the installer for you in a separate process, which takes a few minutes. On Windows it cannot do that while R has the packages loaded: close Python and run `install_windows.ps1` again. Running the installer again by hand works everywhere too.
 
 ### What the installers do
 
