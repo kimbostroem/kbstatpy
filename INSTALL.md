@@ -14,6 +14,7 @@ kbstatpy fits its models in R, so it needs Python **and** R with a handful of R 
 - [Your own computer](#your-own-computer)
   - [macOS / Linux](#macos--linux)
   - [Windows](#windows)
+  - [Updating](#updating)
   - [What the installers do](#what-the-installers-do)
   - [If the Windows install fails](#if-the-windows-install-fails)
 - [Google Colab](#google-colab)
@@ -62,12 +63,23 @@ powershell -ExecutionPolicy Bypass -File install_windows.ps1 -Python C:\Users\me
 
 Only Python is installed per environment. The R packages go into your R user library and are shared by every environment, which is what you want: they are the same packages either way.
 
+### Updating
+
+In a notebook cell or a script:
+
+```python
+import kbstatpy
+kbstatpy.update()
+```
+
+then restart the kernel (*Kernel → Restart Kernel*), since the running session keeps the old code. A checkout of `master` is updated with `git pull`; a checkout on another branch, or with local changes, is left alone with a message. If the new release needs an R package that is missing or too old, `update()` runs the installer for you in a separate process, which takes a few minutes. On Windows it cannot do that while R has the packages loaded: close Python and run `install_windows.ps1` again. Running the installer again by hand works everywhere too.
+
 ### What the installers do
 
 Both installers for your own computer (the JupyterHub one is described [below](#update-start-afresh-remove)):
 1. Checks the prerequisites and **stops with instructions if one is missing or too old** — which package manager command or download page to use for Python 3.10+ and R 4.4+ on your platform, rather than a failure further down that does not name the cause
 2. Installs **kbstatpy** and its Python dependencies (`pymer4`, `rpy2`, `pandas`, `scipy`, `sympy`, `seaborn`, `openpyxl`, …) from `pyproject.toml`, so `import kbstatpy` works from any directory
-3. Installs all required R packages (`lme4`, `lmerTest`, `glmmTMB`, `emmeans`, `DHARMa`, …)
+3. Installs all required R packages (`lme4`, `lmerTest`, `glmmTMB`, `emmeans`, `DHARMa`, …), and updates any that is older than the version kbstatpy needs (`kbstatpy/r_requirements.txt`). Running an installer again is therefore safe: it keeps what is current and brings the rest up to date
 4. Verifies that `rpy2` can actually start R and load `glmmTMB` and `emmeans`, so a broken bridge is reported here instead of part-way through your first analysis
 
 Plus what the platform needs on top of that:
@@ -146,7 +158,7 @@ A cell is finished when `[*]` to its left has turned into a number.
 
 ### Update, start afresh, remove
 
-- **Update kbstatpy, or repair an interrupted installation:** an installation stays at its version; when a newer one has been released, the first import in a notebook says so. Run the command of step 3 again. It keeps the existing environment, adds whatever is missing, and installs the newest kbstatpy. Restart the kernel afterwards (*Kernel → Restart Kernel*).
+- **Update kbstatpy, or repair an interrupted installation:** an installation stays at its version; when a newer one has been released, the first import in a notebook says so. Run `kbstatpy.update()` in a notebook cell, which reinstalls kbstatpy and, if the new release needs newer R packages, reruns the installer for this environment. Or run the command of step 3 again. It keeps the existing environment, adds whatever is missing, and installs the newest kbstatpy. Restart the kernel afterwards (*Kernel → Restart Kernel*).
 - **Start afresh:** `rm -rf ~/envs/kbstat`, then step 3 again.
 - **Remove:** `rm -rf ~/envs/kbstat ~/.local/share/jupyter/kernels/kbstat`.
 

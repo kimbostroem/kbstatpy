@@ -55,6 +55,15 @@ Cutting a release is one unit — do not stop after the commit. In order:
    --notes-file <changelog section>`, the notes being that version's changelog
    section with the `## [X.Y.Z]` heading itself stripped.
 
+## R package requirements
+
+`kbstatpy/r_requirements.txt` lists the R packages kbstatpy needs, each
+optionally with `>= version`. When code starts to rely on a newer R package,
+raise its minimum there: the three installers then update an older copy, and
+`kbstatpy.update()` reruns the installer for users whose R is too old. A new R
+package goes into this file **and** into the package list of all three
+installers; `tests/test_update_function.py` fails if they disagree.
+
 ## Tests
 
 Plain scripts, no pytest: each file runs standalone and prints `PASS`/`FAIL` per
