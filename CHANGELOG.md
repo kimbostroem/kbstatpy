@@ -1,5 +1,18 @@
 # Changes
 
+## [1.61.0] - 2026-12-07
+
+### Features
+
+- `binomial_n` models y as successes out of n trials (a column, or a number when n is fixed), R's `cbind(y, n - y)`, which `formula` may also say. Means are proportions, ratios odds ratios; tables and plots show y/n. Impossible inputs (y > n, fractional counts, missing n) stop the run.
+- `distribution = 'beta_binomial'` for successes out of n that vary more than the binomial allows. `Summary.txt` reports its dispersion phi.
+- A binomial fit with `binomial_n` reports its Pearson chi²/df in `Summary.txt` and suggests the beta-binomial above 1.2. Where the proportions are overdispersed, binomial standard errors and p-values are too small: on Demo 23's data a corrected p of .005 becomes .07 under the beta-binomial.
+- Demo 23: binomial against beta-binomial on lme4's `cbpp` data.
+
+### Changes
+
+- `options.trial` and `options.nested` (the MATLAB kbstat's nesting option) and `options.trials` stop the run instead of being ignored, pointing to `id = 'subject/trial'` and to `binomial_n`.
+
 ## [1.60.1] - 2026-12-04
 
 ### Bugs

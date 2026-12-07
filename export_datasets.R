@@ -123,4 +123,13 @@ weather <- data.frame(Station = cw$place, Region = cw$region, temp,
 write.csv(weather, "demos/data/canadian_weather.csv", row.names = FALSE)
 cat("Exported canadian_weather.csv\n")
 
+# --- Demo 23: cbpp (lme4), successes out of n trials ---
+# incidence: new cases of contagious bovine pleuropneumonia among the size
+# animals of a herd in one of four periods; 15 herds, so n varies by row.
+cb <- as.data.frame(cbpp)
+cb$herd <- paste0("H", as.character(cb$herd))
+cb$period <- as.character(cb$period)
+write.csv(cb, "demos/data/cbpp.csv", row.names = FALSE)
+cat("Exported cbpp.csv\n")
+
 cat("\nDone. All datasets written to demos/data/\n")

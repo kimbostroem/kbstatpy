@@ -46,7 +46,8 @@ class GlmmTMB:
     """GLMM engine backed by glmmTMB (drop-in for the former glmer path)."""
 
     def __init__(self, formula: str, data: pd.DataFrame, family: str, link: str = 'default',
-                 max_iterations: int = 10000, dispformula: str = ''):
+                 max_iterations: int = 10000, dispformula: str = '',
+                 weights: str = ''):
         self.formula = formula
         self._pd_data = data
         self.family = family
@@ -55,6 +56,9 @@ class GlmmTMB:
         # Right-hand side of glmmTMB's dispformula (e.g. '~ JointGroup'); '' keeps
         # the default constant dispersion (~1).
         self.dispformula = dispformula.strip()
+        # Column of prior weights; for the binomial families with
+        # options.binomial_n, the number of trials of the proportion y/n.
+        self.weights = weights
         # Attributes expected by kbstat.py
         self.r_model = None
         self.residuals = None
@@ -81,6 +85,8 @@ class GlmmTMB:
         # limit with a benign "iteration limit reached" warning (see max_iterations).
         _maxit = int(self.max_iterations)
         disp_line = f'dispformula = {self.dispformula},\n            ' if self.dispformula else ''
+        if self.weights:
+            disp_line += f'weights = `{self.weights}`,\n            '
         try:
             ro.r(f'''
             suppressMessages(library(glmmTMB))

@@ -280,6 +280,7 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `constraints` | str or list | Row filter applied before analysis, e.g. `'Year > 1950 & group != "control"'`. Columns are compared as in the file: numeric codes unquoted (`code != 2`), text quoted; a renamed level by its new name. A literal of the wrong kind stops the run. A list gives one filter per `y`, matched by position (see [Multi-y](#multi-y)). Also spelled `constraint` |
 | `distribution` | str or list | Default `'normal'`. Response distribution, see [Supported distributions](#supported-distributions). One per `y` for multi-y, matched by position, e.g. `'poisson, binomial, normal'` |
 | `link` | str or list | Link function, one per `y` for multi-y like `distribution`. `'auto'` (default) is identity for normal, logit for binomial, log for the rest. That is kbstatpy's choice, not R's canonical link, for gamma and inverse Gaussian (see [Supported distributions](#supported-distributions)) |
+| `binomial_n` | str, int or list | Default `''` (y is binary). Number of trials n when `y` counts successes out of n: a column name, or a number when n is the same for every row. The model is then binomial or beta-binomial of y out of n, R's `cbind(y, n - y)`, which `formula` may also say; means are proportions, ratios odds ratios, and `Statistics` and the data plots show y/n. A list gives one per `y` (see [Successes out of n](STATISTICAL_NOTES.md#successes-out-of-n-binomial_n-and-beta-binomial-demo-23)) |
 | `offset` | str or list | Default `''`. Term added with its coefficient fixed at 1, as R's `offset()`. For counts over unequal exposures, `'log(duration)'` models the rate per unit of `duration` (see [Rates](STATISTICAL_NOTES.md#rates-counts-over-unequal-exposures-offset)). A list gives one per `y`. An `offset(...)` term in `formula` is read into it |
 | `dispersion` | str | Dispersion model for the glmmTMB families. A factor name gives that factor its own dispersion |
 | `fit_method` | str | Default `'MPL'`. Label for the estimator named in `Summary.txt`; nothing is passed to the fitting engine |
@@ -396,7 +397,8 @@ To make a hand-built matplotlib figure match kbstatpy's plots, call the public `
 |---|---|---|
 | `'normal'` | `gaussian` | Continuous, symmetric outcomes → LMM |
 | `'gamma'` | `Gamma` | Positive, right-skewed outcomes (reaction times, distances). Uses a **log** link, not R's canonical inverse (see below) |
-| `'binomial'` | `binomial` | Binary / proportion outcomes |
+| `'binomial'` | `binomial` | Binary 0/1 outcomes, or k successes out of n trials with `binomial_n` (steps of ten walked, attempts that succeeded). `Summary.txt` reports the Pearson dispersion and suggests `'beta_binomial'` when it is well above 1 |
+| `'beta_binomial'` | `betabinomial` | Successes out of n trials that vary more than the binomial allows (needs `binomial_n`), Var = n p (1 − p) (1 + (n − 1)/(φ + 1)). `Summary.txt` reports φ; a large φ means binomial would do. `'betabinomial'` is a synonym |
 | `'poisson'` | `poisson` | Count data |
 | `'negative_binomial'` | `nbinom2` | Counts whose variance exceeds the mean (overdispersion), Var = μ + μ²/θ. `Summary.txt` reports the estimated θ; a large θ means Poisson would do |
 | `'inverse_gaussian'` | `inverse.gaussian` | Positive, heavy right tail. Uses a **log** link, not R's canonical `1/mu^2` (see below) |
@@ -419,7 +421,7 @@ options.y       = 'Sepal.Length, Sepal.Width, Petal.Length, Petal.Width'
 options.y_units = 'cm'   # single entry expands to all variables
 ```
 
-`distribution`, `link`, `constraints`, `offset` and `y_transform` also take one entry per dependent variable, matched by position like `y_units`, so outcomes of different types can share one run. A single value applies to all of them, an empty entry means the default, and any other number of entries is an error. `distribution` and `link` accept a comma-separated string; `constraints`, `offset` and `y_transform` need a list, since they can themselves contain a comma:
+`distribution`, `link`, `constraints`, `offset`, `binomial_n` and `y_transform` also take one entry per dependent variable, matched by position like `y_units`, so outcomes of different types can share one run. A single value applies to all of them, an empty entry means the default, and any other number of entries is an error. `distribution`, `link` and `binomial_n` accept a comma-separated string; `constraints`, `offset` and `y_transform` need a list, since they can themselves contain a comma:
 
 ```python
 options.y            = 'Nb_errors, Stable, Sway'
@@ -674,6 +676,7 @@ python3 demos/scripts/demo_01_unpaired.py
 | `demo_20_several_files.py` | `sleepstudy_subjects/` | Several input files: `in_file` names a folder of 18 files, one per subject, stacked with each row's source in the column `file`; `file_vars = 'subject_{Subject}'` reads the subject from the file names. Same results as demo 6, which reads the data from one file |
 | `demo_21_curves.py` | `canadian_weather.csv` | Curves: `curve = 'Day = (day_1 : day_365)'` fits <code>Temperature ~ Region</code> at every day of the year for 35 weather stations, with one random-field threshold for each F and t curve (SPM1D) |
 | `demo_22_model_comparison.py` | `toothgrowth.csv`, `npk.csv` | Comparing model structures with `model_comparison`: AIC/BIC of additive, all two-way and full factorial beside the fitted model, reported, never chosen; formulas matched by likelihood (`supp + supp:dose` = `supp * dose`, "same fit"), a partial interaction as its own row |
+| `demo_23_beta_binomial.py` | `cbpp.csv` | Successes out of n trials with `binomial_n`: new cases out of herd size, fitted as binomial and as beta-binomial; the binomial's Pearson dispersion points to the beta-binomial, which is better by 6 AIC and widens the too-narrow binomial intervals |
 
 **Equivalence to classical tests** (demos 0–5) — see [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md):
 
@@ -761,6 +764,7 @@ results inline:
 | 20 · Several input files (one per subject) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_20_several_files.ipynb) |
 | 21 · Curves, SPM1D-style (`curve`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_21_curves.ipynb) |
 | 22 · Comparing model structures (`model_comparison`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_22_model_comparison.ipynb) |
+| 23 · Successes out of n: binomial and beta-binomial (`binomial_n`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_23_beta_binomial.ipynb) |
 
 ---
 

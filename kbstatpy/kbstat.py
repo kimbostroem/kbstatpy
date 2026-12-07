@@ -766,6 +766,7 @@ class Kbstat(CurveMixin):
         """Normalize comma-separated string options to lists and resolve paths."""
         o = self.options
         self._resolve_synonyms()
+        self._refuse_trial_options()
         # Several inputs: a list, or parts separated by ';'. Each part is
         # resolved on its own; a single path is left exactly as before.
         if isinstance(o.in_file, (list, tuple)):
@@ -784,6 +785,7 @@ class Kbstat(CurveMixin):
         # wrote nothing and warned about nothing -- the analysis simply did not
         # happen, silently. Setting options.y as well still wins, and
         # _validate_options_vs_formula reports it if the two disagree.
+        self._lift_formula_cbind()
         if o.formula:
             _fy = self._formula_y_name(o.formula)
             if _fy and not self._is_y_placeholder(_fy):
@@ -847,6 +849,13 @@ class Kbstat(CurveMixin):
                     f"{name} must be one of: {', '.join(allowed)} "
                     f"(got {raw!r})")
             return val
+        # glmmTMB's spelling of the family, accepted as a synonym and resolved
+        # first, so Summary.txt has one name whichever was written.
+        def _bb(v):
+            return ('beta_binomial' if isinstance(v, str)
+                    and v.strip().lower() == 'betabinomial' else v)
+        o.distribution = ([_bb(v) for v in o.distribution]
+                          if isinstance(o.distribution, list) else _bb(o.distribution))
         for _name, _allowed in _ENUM_OPTIONS.items():
             _raw = getattr(o, _name)
             if isinstance(_raw, list):
@@ -1063,7 +1072,7 @@ class Kbstat(CurveMixin):
             # comma-separated string is a per-y list there. A constraint, an
             # offset or a transform can contain one (`limb in ["sl", "wl"]`,
             # `pmax(t, 1)`), so for them only a list is.
-            if isinstance(val, str) and name in ('distribution', 'link') and ',' in val:
+            if isinstance(val, str) and name in ('distribution', 'link', 'binomial_n') and ',' in val:
                 val = val.split(',')
             if not isinstance(val, list):
                 continue
@@ -1099,6 +1108,70 @@ class Kbstat(CurveMixin):
                 f"options.formula has the offset {lifted!r} and options.offset "
                 f"is {o.offset!r}. Set the offset in one place only.")
         o.formula, o.offset = formula, lifted
+
+    #: R's left-hand side for successes out of n: cbind(y, n - y).
+    _CBIND_LHS = re.compile(
+        r'^\s*cbind\s*\(\s*([A-Za-z_.][A-Za-z0-9_.]*)\s*,\s*'
+        r'([A-Za-z_.][A-Za-z0-9_.]*|\d+)\s*-\s*\1\s*\)\s*~')
+
+    #: Option names that kbstatpy does not have and that would otherwise be
+    #: accepted without a word (KbstatOptions takes any attribute), with what
+    #: to use instead. The MATLAB kbstat's options.trial (alias nested) nested
+    #: a trial variable in the subject; 'trials' is the near miss of
+    #: binomial_n, which means something else entirely.
+    _REFUSED_OPTIONS = {
+        'trial':  "a trial variable nested in the subject is written "
+                  "options.id = 'subject/trial' in kbstatpy",
+        'nested': "a trial variable nested in the subject is written "
+                  "options.id = 'subject/trial' in kbstatpy",
+        'trials': "a trial variable nested in the subject is written "
+                  "options.id = 'subject/trial'",
+    }
+
+    def _refuse_trial_options(self):
+        """Stop on options.trial / nested / trials rather than ignore them.
+
+        Set from MATLAB habit, they were silently dropped and the trials fitted
+        as independent rows, the pseudo-replication the option existed to
+        prevent. Refused, with both things the name could have meant.
+        """
+        for name, hint in self._REFUSED_OPTIONS.items():
+            val = getattr(self.options, name, None)
+            if val is None or (isinstance(val, str) and not val.strip()):
+                continue
+            raise ValueError(
+                f"options.{name} is not a kbstatpy option: {hint}. The number of "
+                "trials of a binomial outcome (y successes out of n) is "
+                "options.binomial_n.")
+
+    def _lift_formula_cbind(self):
+        """Read cbind(y, n - y) on the left of options.formula into options.binomial_n.
+
+        The way R writes successes out of n, and so the way it gets written
+        here; left in the formula, y would be taken for a function call and the
+        model would have no dependent variable. Only this exact shape is read:
+        cbind(y, failures) with a separate failure column says nothing about n
+        that the user could check, and is refused below rather than guessed at.
+        """
+        o = self.options
+        if not o.formula or 'cbind' not in o.formula.partition('~')[0]:
+            return
+        m = self._CBIND_LHS.match(o.formula)
+        if not m:
+            raise ValueError(
+                f"options.formula = {o.formula!r}: kbstatpy reads cbind() on the "
+                "left only as cbind(y, n - y), y successes out of n trials. For "
+                "anything else set options.y to the successes and "
+                "options.binomial_n to n.")
+        y, n = m.group(1), m.group(2)
+        if o.binomial_n not in ('', None) and str(o.binomial_n).strip() != n:
+            raise ValueError(
+                f"options.formula has {n!r} trials and options.binomial_n is "
+                f"{o.binomial_n!r}. Set the number of trials in one place only.")
+        if getattr(o, '_formula_written', None) is None:
+            object.__setattr__(o, '_formula_written', o.formula)
+        o.formula = f'{y} ~' + o.formula[m.end():]
+        o.binomial_n = int(n) if n.isdigit() else n
 
     def _check_offset(self, family, link):
         """Refuse an offset that cannot mean what was intended."""
@@ -1159,6 +1232,173 @@ class Kbstat(CurveMixin):
             return []
         names = re.findall(r'[A-Za-z_.][A-Za-z0-9_.]*', off)
         return [n for n in dict.fromkeys(names) if n in self.data.columns]
+
+    def _trials_spec(self):
+        """options.binomial_n as ('column', name), ('constant', n), or None."""
+        tr = self.options.binomial_n
+        if tr is None or isinstance(tr, bool):
+            if tr is True:
+                raise ValueError("options.binomial_n must be a column name or a number, not True.")
+            return None
+        if isinstance(tr, str):
+            tr = tr.strip()
+            if not tr:
+                return None
+            if self.data is not None and tr in self.data.columns:
+                return ('column', tr)
+            try:
+                tr = float(tr)
+            except ValueError:
+                raise ValueError(
+                    f"options.binomial_n = {tr!r} is neither a column of the data nor "
+                    "a number.") from None
+        try:
+            n = float(tr)
+        except (TypeError, ValueError):
+            raise ValueError(f"options.binomial_n must be a column name or a number, "
+                             f"not {tr!r}.") from None
+        if not (np.isfinite(n) and n >= 1 and n == int(n)):
+            raise ValueError(f"options.binomial_n = {tr!r}: the number of trials must "
+                             "be a whole number of at least 1.")
+        return ('constant', int(n))
+
+    def _apply_trials(self):
+        """Make y the proportion of successes and keep n for the fit's weights.
+
+        glmmTMB fits a binomial (or beta-binomial) of y successes out of n
+        identically from cbind(y, n - y) and from the proportion y/n with
+        weights n -- same likelihood, estimates and DHARMa residuals. The
+        second form is the one taken, because it leaves the formula's left-hand
+        side the plain y that every other part of the package parses, and
+        because the proportion is what the statistics table, the data plots and
+        the fitted values should show: a count of 7 means nothing until one
+        knows whether it was out of 8 or out of 20.
+
+        Checked here, before R sees them, since glmmTMB accepts a count above n
+        or a fractional count with at most a warning and fits nonsense.
+        """
+        spec = self._trials_spec()
+        fam = self._family()
+        if spec is None:
+            if fam == 'betabinomial':
+                raise ValueError(
+                    "distribution = 'beta_binomial' needs options.binomial_n, the "
+                    "number of trials n of which y counts the successes. With a "
+                    "binary y (n = 1) the extra-binomial variance it estimates "
+                    "cannot be told apart from the mean, so the model is not "
+                    "identified; use 'binomial'.")
+            return
+        if fam not in ('binomial', 'betabinomial'):
+            raise ValueError(
+                f"options.binomial_n is set, which makes y a count of successes out "
+                f"of n, but distribution is {self.options.distribution!r}. Use "
+                "'binomial' or 'beta_binomial'.")
+        if self.options.y_transform:
+            raise ValueError("options.binomial_n and options.y_transform cannot be "
+                             "combined: y is a count of successes, modelled on the "
+                             "logit (link) scale of its proportion.")
+        y = self.options.y
+        d = self.data
+        k = pd.to_numeric(d[y], errors='coerce')
+        if (k.isna() & d[y].notna()).any():
+            raise ValueError(f"options.binomial_n is set, so {y!r} must be a count of "
+                             "successes, but it holds values that are not numbers.")
+        if spec[0] == 'column':
+            n = pd.to_numeric(d[spec[1]], errors='coerce')
+            label = repr(spec[1])
+        else:
+            n = pd.Series(float(spec[1]), index=d.index)
+            label = str(spec[1])
+        present = k.notna()
+        problems = []
+        if (present & n.isna()).any():
+            problems.append(f"{int((present & n.isna()).sum())} row(s) have y but no "
+                            "number of trials")
+        nn = n[present & n.notna()]
+        if ((nn < 1) | (nn != np.round(nn))).any():
+            problems.append("the number of trials must be a whole number of at "
+                            f"least 1 (found {nn[(nn < 1) | (nn != np.round(nn))].iloc[0]:g})")
+        kk = k[present]
+        if ((kk < 0) | (kk != np.round(kk))).any():
+            problems.append("y must be a whole number of successes, 0 or more (found "
+                            f"{kk[(kk < 0) | (kk != np.round(kk))].iloc[0]:g})")
+        over = present & n.notna() & (k > n)
+        if over.any():
+            i = over.idxmax()
+            problems.append(f"{int(over.sum())} row(s) have more successes than "
+                            f"trials (e.g. y = {k[i]:g} of n = {n[i]:g})")
+        if problems:
+            raise ValueError(f"options.binomial_n = {label} for y = {y!r}: "
+                             + '; '.join(problems) + '.')
+        if fam == 'betabinomial' and not (nn > 1).any():
+            raise ValueError("distribution = 'beta_binomial' needs more than one "
+                             "trial in some row; with n = 1 throughout its "
+                             "dispersion is not identified. Use 'binomial'.")
+        d[_Y_SUCCESSES] = k
+        d[_TRIALS_COL] = n.astype(float)
+        d[y] = k / n
+
+    def _trials_note(self):
+        """Summary line saying that y is modelled as successes out of n."""
+        spec = self._trials_spec() if _TRIALS_COL in getattr(self.data, 'columns', ()) else None
+        if spec is None:
+            return []
+        y = self.options.y
+        n = spec[1] if spec[0] == 'column' else str(spec[1])
+        return [f'  Response: {y} successes out of {n} trials, cbind({y}, {n} - {y});',
+                f'  fitted as the proportion {y}/{n} with weights {n}. Means are',
+                '  proportions, ratios are odds ratios (logit link).']
+
+    #: Pearson dispersion ratio above which a binomial of successes out of n
+    #: is called overdispersed in Summary.txt. A hint, not a test. Set lower
+    #: than the 1.5 often quoted for GLMs because the residuals here are
+    #: conditional on the random effects, which absorb part of the extra
+    #: variance: on lme4's cbpp data, where the beta-binomial is better by 6
+    #: AIC and turns a corrected p of .005 into .07, the ratio is only 1.24.
+    #: A well-specified binomial scatters around 1 by about sqrt(2 / df), so
+    #: this is a prompt to compare the two fits, not evidence on its own.
+    _OVERDISPERSION_RATIO = 1.2
+
+    def _binomial_dispersion_lines(self):
+        """Summary lines on extra-binomial variance, for binomial with trials.
+
+        The binomial fixes the variance at n p (1 - p); when the success
+        probability varies between rows beyond what the model explains, the
+        spread is larger and every standard error too small, so the p-values
+        are too small. Nothing else in the output shows it, which is why it is
+        stated: the Pearson chi^2 / df ratio is 1 under the binomial.
+        """
+        if (self._family() != 'binomial' or self.data is None
+                or _TRIALS_COL not in self.data.columns or self.model is None):
+            return []
+        r_obj = getattr(self.model, 'r_model', None)
+        # From R, not self.model.residuals: plot_diagnostics replaces those with
+        # the DHARMa quantile residuals, which are simulated, so the ratio came
+        # out different from run to run (1.21 or 1.41 on the same fit).
+        try:
+            res = np.asarray(ro.r('function(m) residuals(m, type = "pearson")')(r_obj),
+                             dtype=float)
+            df = float(ro.r('df.residual')(r_obj)[0])
+        except Exception:
+            return []
+        res = res[np.isfinite(res)]
+        if not res.size or not df > 0:
+            return []
+        ratio = float(np.sum(res ** 2) / df)
+        self._binomial_dispersion_ratio = ratio
+        lines = [f'  Binomial dispersion (Pearson chi^2/df): {ratio:.2f}; 1 under the binomial.']
+        if ratio > self._OVERDISPERSION_RATIO:
+            lines += ['  Above 1: the proportions vary more than the binomial allows, so',
+                      '  its standard errors and p-values are too small. Consider',
+                      "  distribution = 'beta_binomial' and compare the AIC."]
+        return lines
+
+    def _trials_units(self):
+        """Default unit for y when it is a proportion of n trials, else ''."""
+        if self.data is None or _TRIALS_COL not in self.data.columns:
+            return ''
+        spec = self._trials_spec()
+        return f'proportion of {spec[1]}' if spec else 'proportion'
 
     def _per_y(self, i):
         """The per-y options for the i-th dependent variable, as {name: value}."""
@@ -1440,6 +1680,9 @@ class Kbstat(CurveMixin):
         self._apply_categorical()
         self._apply_constraints()
         self._drop_missing_factor_rows()
+        # After the constraints, so a constraint on y reads the counts as they
+        # are in the file, not proportions.
+        self._apply_trials()
         # After the constraints, so the z-scores describe the analysed sample.
         self._scale_covariates()
         self._build_covariate_terms()
@@ -1582,7 +1825,9 @@ class Kbstat(CurveMixin):
             # gives a correct covariance, and it handles random slopes natively.
             self.model = GlmmTMB(formula, data=data_to_use, family=family, link=link,
                                  max_iterations=self.options.max_iterations,
-                                 dispformula=dispformula)
+                                 dispformula=dispformula,
+                                 weights=(_TRIALS_COL if _TRIALS_COL in data_to_use.columns
+                                          else ''))
         try:
             self.model.fit(summarize=False)
         except Exception as e:
@@ -4098,6 +4343,8 @@ class Kbstat(CurveMixin):
         if isinstance(yu, (list, tuple)):
             yu = yu[0] if len(yu) == 1 else ''
         y_units = yu if isinstance(yu, str) and yu.strip() != '1' else ''   # '1': no unit
+        if not (isinstance(yu, str) and yu.strip()):
+            y_units = self._trials_units()
         # options.y_label controls the y-axis label:
         #   'variable_with_units' (default) variable name plus '[units]'
         #   'variable_only'                 variable name, no units
@@ -5910,6 +6157,17 @@ class Kbstat(CurveMixin):
         d = self.data if data is None else data
         if d is not None and _Y_UNTRANSFORMED in d.columns:
             d = d.drop(columns=_Y_UNTRANSFORMED)
+        if d is not None and _Y_SUCCESSES in d.columns:
+            # The counts as in the file, with the proportion that was fitted
+            # beside them, and n where it was a constant rather than a column.
+            d = d.copy()
+            y = self.options.y
+            d.insert(list(d.columns).index(y) + 1, f'{y}_proportion', d[y])
+            d[y] = d.pop(_Y_SUCCESSES)
+            spec = self._trials_spec()
+            if spec and spec[0] == 'constant':
+                d.insert(list(d.columns).index(y) + 1, f'{y}_n', spec[1])
+            d = d.drop(columns=_TRIALS_COL)
         if d is not None and _CURVE_NODE in d.columns:
             d = d.drop(columns=[c for c in (_CURVE_NODE, _CURVE_ROW) if c in d.columns])
         if d is None or not getattr(self, '_covariate_originals', None):
@@ -6347,6 +6605,12 @@ class Kbstat(CurveMixin):
         mapping = {
             'normal':           'gaussian',
             'binomial':         'binomial',
+            # Successes out of n trials whose spread exceeds the binomial's:
+            # the success probability itself varies between rows (a beta
+            # distribution), so Var = n p (1 - p) (1 + (n - 1) / (phi + 1)).
+            # Binomial as phi -> infinity. See STATISTICAL_NOTES.md.
+            'beta_binomial':    'betabinomial',
+            'betabinomial':     'betabinomial',
             'poisson':          'poisson',
             # Counts whose variance exceeds the mean: Var = mu + mu^2/theta,
             # theta estimated, Poisson as theta -> infinity. glmmTMB's nbinom2
@@ -6383,6 +6647,25 @@ class Kbstat(CurveMixin):
         except Exception:
             return None
         return theta if np.isfinite(theta) else None
+
+    def _betabinomial_phi(self):
+        """The beta-binomial dispersion phi that glmmTMB estimated, or None.
+
+        Like theta for the negative binomial, the number that says how far the
+        data are from the binomial: Var = n p (1 - p) (1 + (n - 1) / (phi + 1)).
+        1/(1 + phi) is the correlation between the trials of one row, which is
+        easier to read; a large phi is the binomial again.
+        """
+        if self._family() != 'betabinomial':
+            return None
+        r_obj = getattr(self.model, 'r_model', getattr(self.model, 'model_obj', None))
+        if r_obj is None or self.options.dispersion:
+            return None
+        try:
+            phi = float(ro.r('sigma')(r_obj)[0])
+        except Exception:
+            return None
+        return phi if np.isfinite(phi) else None
 
     def _tweedie_power(self):
         """The Tweedie variance power p that glmmTMB estimated, or None.
@@ -6707,7 +6990,9 @@ class Kbstat(CurveMixin):
                     m = ro.r(f'lm({f}, data = ._kbstat_cmp_data)')
                 else:
                     ro.r('suppressMessages(library(glmmTMB))')
-                    m = ro.r(f'glmmTMB({f}, data = ._kbstat_cmp_data, family = {fam_expr})')
+                    w = (f', weights = `{_TRIALS_COL}`'
+                         if _TRIALS_COL in data_to_use.columns else '')
+                    m = ro.r(f'glmmTMB({f}, data = ._kbstat_cmp_data, family = {fam_expr}{w})')
                 return {
                     'Structure': label,
                     'Fixed effects': rhs,
@@ -6867,6 +7152,7 @@ class Kbstat(CurveMixin):
         _written = getattr(self.options, '_formula_written', None)
         if _written and self._formula_with_y(_written, self.options.y) != formula:
             lines.append(f'  as written: {self._formula_with_y(_written, self.options.y)}')
+        lines += self._trials_note()
         lines += self._offset_note()
         lines.append('')
 
@@ -6915,6 +7201,11 @@ class Kbstat(CurveMixin):
         if _nb is not None:
             lines.append(f'  Negative binomial theta: {_nb:.4g} '
                          '(variance = mean + mean^2/theta; large theta = Poisson)')
+        _bb = self._betabinomial_phi()
+        if _bb is not None:
+            lines.append(f'  Beta-binomial phi      : {_bb:.4g} '
+                         f'(intra-row correlation 1/(1+phi) = {1 / (1 + _bb):.3g}; '
+                         'large phi = binomial)')
         _tw = self._tweedie_power()
         if _tw is not None:
             lines.append(f'  Tweedie power          : {_tw:.3f} '
@@ -7365,6 +7656,7 @@ class Kbstat(CurveMixin):
                     'against another.')
             if _struct and _struct != _resid:
                 lines.append(f'  Structure panels (residuals-vs-fitted, lagged, scale-location): {_struct}.')
+            lines += self._binomial_dispersion_lines()
             if _resid.startswith('DHARMa'):
                 lines += [
                     '  DHARMa quantile residuals are ~N(0, 1) under a correctly specified',
@@ -8502,12 +8794,18 @@ _DATA_EXTENSIONS = ('.csv', '.xlsx', '.xls')   # read from folders and patterns
 _WIDE_ROW = 'wide_row'   # options.id created by wide2long when none is set
 _WIDE_VALUE = 'value'    # options.y for wide2long's stacked values when none is set
 _PER_Y_OPTIONS = ('distribution', 'link', 'constraints', 'offset', 'y_transform',
-                  'wide2long')
+                  'wide2long', 'binomial_n')
+
+# Column of the analysed data holding the number of trials of options.binomial_n,
+# passed to glmmTMB as the binomial weights; see Kbstat._apply_trials.
+_TRIALS_COL = '.kbstat_trials'
+# Column holding y as counted, before _apply_trials makes it the proportion.
+_Y_SUCCESSES = '.kbstat_successes'
 
 _ENUM_OPTIONS = {
     'distribution':       ('normal', 'gaussian', 'binomial', 'poisson',
                            'negative_binomial', 'gamma', 'inverse_gaussian',
-                           'tweedie'),
+                           'tweedie', 'beta_binomial'),
     'plot_style':         ('violin', 'bar', 'auto'),
     'figure_display':     ('save_only', 'show_close', 'show_keep'),
     'x_label':            ('variable_below_levels', 'variable_equals_level',

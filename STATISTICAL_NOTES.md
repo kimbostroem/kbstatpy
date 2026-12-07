@@ -27,6 +27,7 @@
   - [Rates: counts over unequal exposures (`offset`)](#rates-counts-over-unequal-exposures-offset)
   - [Curves: SPM1D (Demo 21)](#curves-spm1d-demo-21)
   - [Overdispersed counts: negative binomial](#overdispersed-counts-negative-binomial)
+  - [Successes out of n: `binomial_n` and beta-binomial (Demo 23)](#successes-out-of-n-binomial_n-and-beta-binomial-demo-23)
   - [Model structure, and why kbstatpy will not pick one for you](#model-structure-and-why-kbstatpy-will-not-pick-one-for-you)
     - [Describing the structure instead of listing the terms](#describing-the-structure-instead-of-listing-the-terms)
   - [Contrast coding: effects coding (`contr.sum`)](#contrast-coding-effects-coding-contrsum)
@@ -334,6 +335,16 @@ Limits of the current version: normal models only (RFT needs Gaussian residual c
 A Poisson model ties the variance of a count to its mean. Counts often vary more than that, because the rate itself differs between trials beyond what the predictors explain, and then Poisson standard errors are too small and its p-values with them. The negative binomial (glmmTMB's `nbinom2`, the parametrisation of `MASS::glm.nb`) adds one parameter: Var = μ + μ²/θ. The extra variance μ²/θ is estimated rather than assumed, and as θ grows the model becomes Poisson again, so `Summary.txt` reports θ. The mean model, the link and the meaning of the post-hoc ratios are those of Poisson, and the two fits are comparable by AIC.
 
 The diagnostics show the need for it. Overdispersion makes the DHARMa histogram wider than its reference curve and bends the Q-Q plot into an S. Excess zeros are a related symptom: many more zero counts than a Poisson with the fitted means allows are often the same heterogeneity, and the negative binomial absorbs much of it.
+
+### Successes out of n: `binomial_n` and beta-binomial (Demo 23)
+
+Many motor and cognitive tests score k successes out of a fixed or varying number n of trials: steps walked of ten, balls caught of eight, items correct. The score is bounded, and in a good group many reach the ceiling n. A normal model of k or of k/n ignores the bound and the variance that shrinks towards it; a Poisson count with `offset(log n)` treats n as an exposure the count could exceed, which fits badly exactly where the scores bunch at the ceiling.
+
+The binomial with n trials is the model for it: `binomial_n = 'n'` (or a number, when n is the same for every row) with `distribution = 'binomial'`, R's `cbind(k, n - k)`. The logit link keeps every estimated proportion inside 0 to 1, a row with more trials carries more information and gets more weight, and the post-hoc ratios are odds ratios. kbstatpy fits it as the proportion k/n with prior weights n, which glmmTMB treats identically to `cbind` (same likelihood, estimates and DHARMa residuals), so the statistics table, the data plots and the fitted values are on the scale of the proportion. The exported data keep the counts.
+
+**When to use the beta-binomial instead.** The binomial assumes every trial in a row has the same success probability, so Var(k) = n p (1 − p). Children differ from attempt to attempt and from day to day, and a random intercept per subject absorbs only the part of this that is constant within a subject. What remains makes the proportions vary more than the binomial allows; its standard errors, and the p-values, are then too small. `Summary.txt` reports the Pearson χ²/df of a binomial fit with `binomial_n`; near 1 is fine, and above 1.2 it suggests `'beta_binomial'` and an AIC comparison. The threshold is lower than the 1.5 often quoted for GLMs, and a prompt to compare the fits rather than a test, because these residuals are conditional on the random effects, which absorb part of the extra variance; on the cbpp data of Demo 23 the ratio is 1.24, while the beta-binomial is better by 6 AIC. The beta-binomial (glmmTMB's `betabinomial`) lets p itself vary between rows as a beta distribution with dispersion φ: Var(k) = n p (1 − p) (1 + (n − 1)/(φ + 1)). The mean model, link and odds ratios are those of the binomial, and the two fits are comparable by AIC. `Summary.txt` reports φ and the correlation 1/(1 + φ) between the trials of one row; a large φ is the binomial again.
+
+With n = 1 (a binary y) the extra variance cannot be told apart from the mean, so the beta-binomial needs `binomial_n` and some n above 1. This is the counterpart of the negative binomial for counts: the right choice when the variance is larger than the simpler family allows, not a correction for a ceiling the mean model ignores.
 
 ### Contrast coding: effects coding (`contr.sum`)
 

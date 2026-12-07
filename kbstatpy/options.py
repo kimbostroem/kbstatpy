@@ -238,6 +238,15 @@ class KbstatOptions:
     # '' (default) = none. One per y as a list, like constraints. An
     # offset(...) term in options.formula is read into this option.
     offset: object = ''
+    # Number of trials for an outcome of k successes out of n: a column name
+    # (n varies by row) or a number (the same n everywhere). y is then the
+    # count of successes, the model is binomial or beta_binomial of y out of
+    # n -- R's cbind(y, n - y) -- and tables and plots show the proportion
+    # y/n. '' (default) = y is binary 0/1. One per y as a list, like offset.
+    # Not called 'trials': MATLAB kbstat's options.trial nests a trial
+    # variable in the subject (here options.id = 'subject/trial'), and
+    # options.trial, nested and trials are refused with that hint.
+    binomial_n: object = ''
     # Dispersion model for the glmmTMB families (Gamma, inverse Gaussian, etc.):
     # the right-hand side of glmmTMB's dispformula. '' (default) = constant
     # dispersion (~1). Give a factor name, e.g. 'JointGroup', to let the
