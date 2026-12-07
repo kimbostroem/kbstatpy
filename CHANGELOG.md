@@ -1,5 +1,17 @@
 # Changes
 
+## [1.64.0] - 2026-12-07
+
+### Features
+
+- `distribution = 'ordinal'` fits ordered categories (ratings, pain or effort scales) with a cumulative logit model, `ordinal::clmm`, or `clm` without random effects. Post-hoc ratios are odds ratios of a higher category; means are expected categories; `Probabilities.csv` gives each category's probability per cell.
+- `options.y_levels` gives the order of text categories, lowest first. The plots label the axis with them, and `Data.csv` keeps them beside the codes.
+- An ordinal model reports the proportional-odds test per term, the latent-scale ICC and d, and draws the observed category proportions per cell (`Proportions.png`).
+
+### Changes
+
+- The installers add the R package `ordinal`. Existing installations get it with `kbstatpy.update()`.
+
 ## [1.63.0] - 2026-12-07
 
 ### Features
