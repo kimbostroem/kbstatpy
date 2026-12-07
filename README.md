@@ -282,6 +282,7 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `distribution` | str or list | Default `'normal'`. Response distribution, see [Supported distributions](#supported-distributions). One per `y` for multi-y, matched by position, e.g. `'poisson, binomial, normal'` |
 | `link` | str or list | Link function, one per `y` for multi-y like `distribution`. `'auto'` (default) is identity for normal, logit for binomial, log for the rest. That is kbstatpy's choice, not R's canonical link, for gamma and inverse Gaussian (see [Supported distributions](#supported-distributions)) |
 | `binomial_n` | str, int or list | Default `''` (y is binary). Number of trials n when `y` counts successes out of n: a column name, or a number when n is the same for every row. The model is then binomial or beta-binomial of y out of n, R's `cbind(y, n - y)`, which `formula` may also say; means are proportions, ratios odds ratios, and `Statistics` and the data plots show y/n. A list gives one per `y` (see [Successes out of n](STATISTICAL_NOTES.md#successes-out-of-n-binomial_n-and-beta-binomial-demo-23)) |
+| `y_levels` | str or list | Default `''`. The categories of an ordinal `y` (`distribution = 'ordinal'`), lowest first, e.g. `'never, sometimes, often'`. Needed when `y` holds text; numbers are ordered by value without it. Every value of `y` must be listed |
 | `offset` | str or list | Default `''`. Term added with its coefficient fixed at 1, as R's `offset()`. For counts over unequal exposures, `'log(duration)'` models the rate per unit of `duration` (see [Rates](STATISTICAL_NOTES.md#rates-counts-over-unequal-exposures-offset)). A list gives one per `y`. An `offset(...)` term in `formula` is read into it |
 | `dispersion` | str | Dispersion model for the glmmTMB families. A factor name gives that factor its own dispersion |
 | `fit_method` | str | Default `'MPL'`. Label for the estimator named in `Summary.txt`; nothing is passed to the fitting engine |
@@ -403,13 +404,14 @@ To make a hand-built matplotlib figure match kbstatpy's plots, call the public `
 | `'poisson'` | `poisson` | Count data |
 | `'negative_binomial'` | `nbinom2` | Counts whose variance exceeds the mean (overdispersion), Var = μ + μ²/θ. `Summary.txt` reports the estimated θ; a large θ means Poisson would do |
 | `'inverse_gaussian'` | `inverse.gaussian` | Positive, heavy right tail. Uses a **log** link, not R's canonical `1/mu^2` (see below) |
+| `'ordinal'` | — (`ordinal::clmm` / `clm`) | Ordered categories: ratings, pain or effort scales, "never / sometimes / often". Cumulative logit model with proportional odds; text categories need `y_levels`. Writes `Probabilities.csv` and `Proportions.png` (see [Ordered categories](STATISTICAL_NOTES.md#ordered-categories-the-ordinal-model-demo-24)) |
 | `'tweedie'` | `tweedie` | Positive continuous, variance between Poisson and gamma. The others fix the variance power at 0, 1, 2 and 3; tweedie estimates it, and `Summary.txt` reports the estimate |
 
 **The link `'auto'` chooses is kbstatpy's recommendation, not R's canonical one.** They coincide for every family but gamma and inverse Gaussian. R's `Gamma()` defaults to the inverse link, which applied practice abandoned: `beta` then acts on 1/mu, so a *positive* coefficient means a *smaller* mean and every gamma coefficient reads backwards; `mu = 1/(X beta)` requires the linear predictor to stay positive, where `exp(X beta)` never can; and every other positive-outcome family here uses a log, so switching `distribution` between `'gamma'` and `'tweedie'` used to change the mean model rather than only the variance function, leaving the two uncomparable by AIC. Set `link = 'inverse'` to get the canonical link back. `inverse_gaussian` gets a log for the same reasons, its canonical `1/mu^2` being harder still to read.
 
 **A caveat specific to `inverse_gaussian`:** glmmTMB accepts `link = '1/mu^2'` and then fits a **log** link anyway, while `family(m)$link` keeps echoing `1/mu^2`. Verified on a model with a continuous covariate by reconstructing the linear predictor from the fitted values: with `'1/mu^2'` requested, η equals log(μ), and the fit is identical to the log fit in coefficients and log-likelihood. (A factor-only design cannot show this: it saturates the fixed-effect means, so every link gives the same fitted values.) This is not a display-only bug — the numbers themselves are the log fit's. Checked against glmmTMB 1.1.14. kbstatpy therefore reports the link actually used, and warns if you ask for `1/mu^2`. So the default change costs nothing for existing inverse Gaussian models: they were already being fitted on a log link, whatever the summary claimed. `'inverse'` and `'identity'` *are* honoured.
 
-When `distribution = 'normal'` a linear mixed model (LMM) is fitted via `lmer`. All other distributions produce a GLMM via `glmmTMB`. (Earlier versions used `lme4::glmer`, but it returns mis-scaled standard errors for the continuous dispersion families — Gamma and inverse Gaussian — so `glmmTMB`, which estimates the dispersion explicitly, is used instead. See `STATISTICAL_NOTES.md`.)
+When `distribution = 'normal'` a linear mixed model (LMM) is fitted via `lmer`, and `'ordinal'` a cumulative link mixed model via `ordinal::clmm`. All other distributions produce a GLMM via `glmmTMB`. (Earlier versions used `lme4::glmer`, but it returns mis-scaled standard errors for the continuous dispersion families — Gamma and inverse Gaussian — so `glmmTMB`, which estimates the dispersion explicitly, is used instead. See `STATISTICAL_NOTES.md`.)
 
 ---
 
@@ -678,6 +680,7 @@ python3 demos/scripts/demo_01_unpaired.py
 | `demo_21_curves.py` | `canadian_weather.csv` | Curves: `curve = 'Day = (day_1 : day_365)'` fits <code>Temperature ~ Region</code> at every day of the year for 35 weather stations, with one random-field threshold for each F and t curve (SPM1D) |
 | `demo_22_model_comparison.py` | `toothgrowth.csv`, `npk.csv` | Comparing model structures with `model_comparison`: AIC/BIC of additive, all two-way and full factorial beside the fitted model, reported, never chosen; formulas matched by likelihood (`supp + supp:dose` = `supp * dose`, "same fit"), a partial interaction as its own row |
 | `demo_23_beta_binomial.py` | `cbpp.csv` | Successes out of n trials with `binomial_n`: new cases out of herd size, fitted as binomial and as beta-binomial; the binomial's Pearson dispersion points to the beta-binomial, which is better by 6 AIC and widens the too-narrow binomial intervals |
+| `demo_24_ordinal.py` | `wine.csv` | Ordered categories with `distribution = 'ordinal'`: bitterness ratings 1–5 of nine judges, temperature × skin contact; expected categories, odds ratios, category probabilities and the proportional-odds test, and the same data as text categories with `y_levels` |
 
 **Equivalence to classical tests** (demos 0–5) — see [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md):
 
@@ -766,6 +769,7 @@ results inline:
 | 21 · Curves, SPM1D-style (`curve`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_21_curves.ipynb) |
 | 22 · Comparing model structures (`model_comparison`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_22_model_comparison.ipynb) |
 | 23 · Successes out of n: binomial and beta-binomial (`binomial_n`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_23_beta_binomial.ipynb) |
+| 24 · Ordered categories (`distribution = 'ordinal'`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_24_ordinal.ipynb) |
 
 ---
 

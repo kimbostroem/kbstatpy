@@ -28,6 +28,7 @@
   - [Curves: SPM1D (Demo 21)](#curves-spm1d-demo-21)
   - [Overdispersed counts: negative binomial](#overdispersed-counts-negative-binomial)
   - [Successes out of n: `binomial_n` and beta-binomial (Demo 23)](#successes-out-of-n-binomial_n-and-beta-binomial-demo-23)
+  - [Ordered categories: the ordinal model (Demo 24)](#ordered-categories-the-ordinal-model-demo-24)
   - [Model structure, and why kbstatpy will not pick one for you](#model-structure-and-why-kbstatpy-will-not-pick-one-for-you)
     - [Describing the structure instead of listing the terms](#describing-the-structure-instead-of-listing-the-terms)
   - [Contrast coding: effects coding (`contr.sum`)](#contrast-coding-effects-coding-contrsum)
@@ -345,6 +346,22 @@ The binomial with n trials is the model for it: `binomial_n = 'n'` (or a number,
 **When to use the beta-binomial instead.** The binomial assumes every trial in a row has the same success probability, so Var(k) = n p (1 − p). Children differ from attempt to attempt and from day to day, and a random intercept per subject absorbs only the part of this that is constant within a subject. What remains makes the proportions vary more than the binomial allows; its standard errors, and the p-values, are then too small. `Summary.txt` reports the Pearson χ²/df of a binomial fit with `binomial_n`; near 1 is fine, and above 1.2 it suggests `'beta_binomial'` and an AIC comparison. The threshold is lower than the 1.5 often quoted for GLMs, and a prompt to compare the fits rather than a test, because these residuals are conditional on the random effects, which absorb part of the extra variance; on the cbpp data of Demo 23 the ratio is 1.24, while the beta-binomial is better by 6 AIC. The beta-binomial (glmmTMB's `betabinomial`) lets p itself vary between rows as a beta distribution with dispersion φ: Var(k) = n p (1 − p) (1 + (n − 1)/(φ + 1)). The mean model, link and odds ratios are those of the binomial, and the two fits are comparable by AIC. `Summary.txt` reports φ and the correlation 1/(1 + φ) between the trials of one row; a large φ is the binomial again.
 
 With n = 1 (a binary y) the extra variance cannot be told apart from the mean, so the beta-binomial needs `binomial_n` and some n above 1. This is the counterpart of the negative binomial for counts: the right choice when the variance is larger than the simpler family allows, not a correction for a ceiling the mean model ignores.
+
+### Ordered categories: the ordinal model (Demo 24)
+
+Ratings, pain and effort scales and answers such as "never / sometimes / often" have ordered categories and nothing more: the step from 1 to 2 need not equal the step from 4 to 5. A normal model on the codes assumes equal steps and can estimate means off the scale; splitting the scale in two for a binomial throws away the order within each half. `distribution = 'ordinal'` fits a cumulative link model, P(y ≤ j) = F(θ_j − η), with a threshold θ_j between each pair of neighbouring categories and one linear predictor η per observation. It uses `ordinal::clmm` with random effects and `ordinal::clm` without. The default link is the logit; `probit`, `cloglog`, `loglog` and `cauchit` are accepted.
+
+**Proportional odds.** The same η shifts every threshold, so a factor has one effect for the whole scale: warm wine moves the odds of being above *any* category by the same factor. `Summary.txt` tests this per term with `ordinal::nominal_test`, a likelihood-ratio test against category-specific effects. The test runs on the model without random effects, because `nominal_test` supports `clm` only, and it skips interactions. When it rejects, one odds ratio summarises the effect only roughly; `Probabilities.csv` shows where the categories shift.
+
+**Three scales.** The tests are on the latent scale: the ANOVA is a Wald χ² from `emmeans::joint_tests`, and a post-hoc contrast is a log odds ratio, reported as `ratio` (the odds ratio of a higher category) with its CI. The values in tables and plots (`emm`, `diff`) are the expected category, Σ k · P(y = k) (emmeans' `mode = "mean.class"`), on the scale of the codes 1..K. They sit among the data in the plot, but a difference of 0.5 categories is a summary, not a distance. `Probabilities.csv` gives P(y = k) per cell, the most direct reading. Its Wald intervals can reach below 0 for rare categories.
+
+**Effect size.** The latent variable has an SD: the logit fixes its residual variance at π²/3, the probit at 1, and the random effects add theirs. `SMD` is the latent contrast over that SD. Without random effects this is Chinn's (2000) conversion, d = log(OR) · √3 / π. The ICC under *Variance components* is the latent-scale ICC of the ordinal literature, σ²_u / (σ²_u + π²/3).
+
+**Categories.** A numeric y is ordered by value. Text needs the order: `y_levels = 'never, sometimes, often'`, lowest first. y is coded 1..K for the fit; `Data.csv` keeps the labels with the codes beside them, and the plots put the labels on the axis. An ordinal model needs at least three categories; with two it is the binomial.
+
+**Diagnostics.** DHARMa cannot simulate from `clmm`, so kbstatpy draws responses from the fitted category probabilities, with the random effects at their conditional modes. `DHARMa::createDHARMa` turns them into quantile residuals with `integerResponse = TRUE`, so discrete data still give uniform residuals under a correct model. The fitted values are the expected categories.
+
+**Not available for ordinal models:** `offset`, `dispersion`, `y_transform`, outlier removal, `model_comparison`, `profile_across`, `ordered` and `curve`. kbstatpy stops with a message instead of ignoring them. `clmm` fits random slopes with their correlations only, so `slope_correlated = False` is refused as well. There are no finite-sample df either: like the other non-normal models, the tests are asymptotic (df = Inf).
 
 ### Contrast coding: effects coding (`contr.sum`)
 

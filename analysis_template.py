@@ -74,7 +74,7 @@ options.id = 'subject'                      # random grouping factor, '' for no 
 # ---------------------------------------------------------------------------
 # Distribution, only when the outcome is not roughly normal
 # ---------------------------------------------------------------------------
-# options.distribution = 'normal'           # normal | gamma | binomial | beta_binomial | poisson | negative_binomial | inverse_gaussian | tweedie
+# options.distribution = 'normal'           # normal | gamma | binomial | beta_binomial | poisson | negative_binomial | inverse_gaussian | tweedie | ordinal
 # options.binomial_n   = 'n'                # y successes out of n trials (column or number): binomial / beta_binomial
 # options.link         = 'auto'             # DEFAULT: identity for normal, logit for binomial, log for the rest
 # options.y_transform  = 'log(y)'           # transform instead of a GLMM; EMMs are back-transformed

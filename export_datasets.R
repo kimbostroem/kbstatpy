@@ -132,4 +132,16 @@ cb$period <- as.character(cb$period)
 write.csv(cb, "demos/data/cbpp.csv", row.names = FALSE)
 cat("Exported cbpp.csv\n")
 
+# --- Demo 24: wine (ordinal), bitterness ratings 1-5 ---
+# rating: bitterness of white wine rated by 9 judges on a 1-5 scale, wines
+# made at two temperatures, with or without skin contact (Randall 1989).
+library(ordinal)
+wn <- as.data.frame(wine)[, c("rating", "temp", "contact", "bottle", "judge")]
+wn$rating <- as.integer(as.character(wn$rating))
+wn$judge <- paste0("J", as.character(wn$judge))
+wn$temp <- as.character(wn$temp); wn$contact <- as.character(wn$contact)
+wn$bottle <- as.integer(as.character(wn$bottle))
+write.csv(wn, "demos/data/wine.csv", row.names = FALSE)
+cat("Exported wine.csv\n")
+
 cat("\nDone. All datasets written to demos/data/\n")
