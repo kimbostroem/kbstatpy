@@ -1,5 +1,12 @@
 # Changes
 
+## [2.2.1] - 2026-12-09
+
+### Bugs
+
+- `random_test` reported a reduced model that failed to fit as LR = 0, p = 1, though nothing had been tested. Such a term is now left out, with a warning and a line in `Summary.txt`. **Rerun any 2.1.0–2.2.0 `random_test` with a row showing LR = 0 and an empty `logLik_reduced`.**
+- Under a log link, the per-subject contrasts of `random_estimates` were labelled `ws - ps` in the forest plot, `RandomContrasts_*.csv` and `Summary.txt` although they are ratios; they now read `ws / ps`, and `Summary.txt` gives the ratios. The numbers were right.
+
 ## [2.2.0] - 2026-12-09
 
 ### Features

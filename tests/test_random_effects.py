@@ -18,6 +18,12 @@ The failure modes guarded:
   where the full one was REML, or with different contrasts would give a
   plausible-looking but wrong statistic (for REML the contrast coding enters
   the likelihood).
+* A reduced model that failed to fit (NaN logLik, or a glmmTMB fit that
+  did not converge) went through max(0, NaN) as LR = 0, p = 1: a failed
+  refit published as "no evidence for this term", with only a numpy
+  RuntimeWarning to show for it. It must be left out and named instead.
+* Under a log link the per-subject contrasts are plotted as ratios, but were
+  labelled "ws - ps" in the forest plot, the CSV and Summary.txt.
 * The per-subject contrasts are fixed effect + modes; their SEs must be
   prediction-error SEs (glmmTMB: equal to predict(se.fit = TRUE)), not the
   modes' condsd alone, which leaves out the uncertainty of the fixed part.
@@ -197,7 +203,7 @@ _, ct2 = _ranef.combined(ro.r('.t_m1'), 'glmmTMB', 'subject:condition', ['subjec
 def _signed(df):
     out = {}
     for r in df.itertuples():
-        a, b = r.contrast.split(' - ')
+        a, b = r.contrast.replace(' / ', ' - ').split(' - ')
         sign = 1 if a < b else -1
         out[(r.subject, r.by, min(a, b), max(a, b))] = (sign * r.estimate, r.SE)
     return out
@@ -209,7 +215,12 @@ cells1, _ = _ranef.combined(ro.r('.t_m1'), 'glmmTMB', 'subject:condition', ['sub
                             ['condition', 'speed'])
 c = cells1.set_index(['subject', 'condition', 'speed'])['estimate']
 row = ct[(ct['subject'] == 'S03') & (ct['by'] == 'speed = fast')].iloc[0]
-a_, b_ = row['contrast'].split(' - ')
+check('gamma (log link): contrasts labelled as ratios, a / b',
+      ct['contrast'].str.contains(' / ').all() and not ct['contrast'].str.contains(' - ').any(),
+      ct['contrast'].unique())
+check('gamma: Summary.txt gives the per-subject contrasts as ratios',
+      ' / ' in summary.split('PER-GROUP ESTIMATES')[1].split('\n\n')[0])
+a_, b_ = row['contrast'].split(' / ')
 check('gamma: contrast = difference of the cells',
       np.isclose(row['estimate'], c[('S03', a_, 'fast')] - c[('S03', b_, 'fast')], atol=1e-8))
 mode = modes.set_index(['subject', 'condition'])['estimate']
@@ -280,6 +291,42 @@ except ValueError as e:
     check('unknown random term raises, naming the terms', 'subject' in str(e) and 'random terms' in str(e))
 check('nested term expanded: (1 | a/b) -> (1 | a) + (1 | a:b)',
       [t['group'] for t in _ranef.split_random('y ~ x + (1 | a/b)')[2]] == ['a', 'a:b'])
+
+# --- a reduced fit that fails is not reported as LR = 0, p = 1 ------------------
+# Intercept the reduced glmmTMB fit and hand back (a) an object whose logLik
+# is NaN, (b) the full model with a non-zero convergence code.
+ro.r('logLik.kbfail <- function(object, ...) structure(NA_real_, df = 5, nobs = %d); '
+     'nobs.kbfail <- function(object, ...) %d' % (len(DATA), len(DATA)))
+_orig_r = ro.r.__class__.__call__
+for case, fake in (('NaN logLik', 'structure(list(), class = "kbfail")'),
+                   ('non-converged', '{ .f <- .kbstat_full; .f$fit$convergence <- 1L; .f }')):
+    def _patched(self, code, *a, _fake=fake, **kw):
+        if isinstance(code, str) and code.startswith('suppressWarnings(glmmTMB::glmmTMB('):
+            return _orig_r(self, _fake)
+        return _orig_r(self, code, *a, **kw)
+    o = KbstatOptions()
+    o.in_file, o.out_dir, o.figure_display = CSV, os.path.join(OUT, 'fail'), 'save_only'
+    o.save_script, o.diagnostic_sims = False, 0
+    o.formula, o.distribution, o.random_test = GAMMA_F, 'gamma', 'measurement'
+    k = Kbstat(o)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        k.run()
+        ro.globalenv['.kbstat_full'] = k.model.r_model
+        k.random_test_table = None
+        ro.r.__class__.__call__ = _patched
+        try:
+            k.random_test_table = k._random_test()
+        finally:
+            ro.r.__class__.__call__ = _orig_r
+    rt = k.random_test_table
+    check(f'{case}: failed reduced fit not reported (no LR = 0, p = 1 row)',
+          rt is None or 'measurement' not in set(rt['terms']), None if rt is None else rt.to_dict())
+    check(f'{case}: a warning names the term',
+          any('measurement' in str(x.message) and 'converge' in str(x.message) for x in w))
+    check(f'{case}: Summary.txt says it was not tested',
+          'measurement: the model without it did not converge; not tested.'
+          in '\n'.join(k._random_test_lines()))
 
 shutil.rmtree(OUT, ignore_errors=True)
 sys.exit(1 if FAILED else 0)

@@ -9088,7 +9088,18 @@ class Kbstat(CurveMixin):
                   'c(as.numeric(l), attr(l, "df"), nobs(m)) }')
         reml = (bool(ro.r('lme4::isREML')(r_obj)[0]) if engine == 'lmer' else None)
         full = np.array(ll(r_obj, ro.NA_Logical if reml is None else reml))
+        # A fit that did not converge has no usable likelihood. TMB can return
+        # a finite logLik from a failed optimisation, so glmmTMB's own
+        # convergence code is checked too, not only finiteness.
+        conv = ro.r('function(m) if (inherits(m, "glmmTMB")) '
+                    'as.integer(m$fit$convergence) else 0L')
+        if not np.isfinite(full[0]) or int(conv(r_obj)[0]) != 0:
+            warnings.warn('random_test: the full model has no valid log-likelihood (it '
+                          'did not converge); no term was tested.', stacklevel=2)
+            self._random_test_reml = bool(reml)
+            return None
         rows = []
+        failed = []
         for req in reqs:
             keys = {_ranef.group_key(n) for n in req}
             kept = [t for t in terms if _ranef.group_key(t['group']) not in keys]
@@ -9114,6 +9125,15 @@ class Kbstat(CurveMixin):
             except Exception as exc:
                 warnings.warn(f"random_test: the model without {' + '.join(req)} could not "
                               f"be fitted ({exc}); left out.", stacklevel=2)
+                failed.append(' + '.join(req))
+                continue
+            # A NaN logLik would pass through max(0, ...) as LR = 0, p = 1: a
+            # failed refit reported as "no evidence for the term".
+            if not np.isfinite(red[0]) or int(conv(m0)[0]) != 0:
+                warnings.warn(f"random_test: the model without {' + '.join(req)} did not "
+                              "converge (no valid log-likelihood); left out, not reported "
+                              "as p = 1.", stacklevel=2)
+                failed.append(' + '.join(req))
                 continue
             if red[2] != full[2]:
                 warnings.warn(f"random_test: the model without {' + '.join(req)} uses "
@@ -9134,6 +9154,7 @@ class Kbstat(CurveMixin):
                          'share': var / base if base > 0 else float('nan'),
                          'share_of': 'total' if has_resid else 'random'})
         self._random_test_reml = bool(reml)
+        self._random_test_failed = failed
         return pd.DataFrame(rows) if rows else None
 
     def _random_estimates_compute(self):
@@ -9193,6 +9214,10 @@ class Kbstat(CurveMixin):
                         for c, src in (('ratio', 'estimate'), ('ratio_low', 'CI_low'),
                                        ('ratio_high', 'CI_high'), ('ratio_fixed', 'fixed')):
                             ct[c] = np.exp(ct[src])
+                        # The label names what the plot and the ratio columns
+                        # show; estimate/fixed/SE stay on the log scale, where
+                        # the ratio is a difference.
+                        ct['contrast'] = ct['contrast'].str.replace(' - ', ' / ', regex=False)
                     lead = unit + ['factor', 'contrast', 'by', 'fixed', 'random', 'estimate',
                                    'SE', 'CI_low', 'CI_high']
                     ct = ct[lead + [c for c in ct.columns if c not in lead]]
@@ -9330,8 +9355,14 @@ class Kbstat(CurveMixin):
 
     def _random_test_lines(self) -> list:
         rt = self.random_test_table
+        failed = getattr(self, '_random_test_failed', [])
         if rt is None or not len(rt):
-            return []
+            if not failed:
+                return []
+            return (['TEST OF RANDOM TERMS (likelihood ratio)',
+                     '---------------------------------------']
+                    + [f'  {t}: the model without it did not converge; not tested.'
+                       for t in failed] + [''])
         w = max(12, *(len(t) for t in rt['terms']))
         lines = ['TEST OF RANDOM TERMS (likelihood ratio)', '---------------------------------------',
                  f'  {"term(s) dropped":<{w}} {"df":>3} {"LR":>9} {"p naive":>9} {"p":>9}'
@@ -9352,6 +9383,8 @@ class Kbstat(CurveMixin):
             'correlation parameters the mixture does not apply and p is n/a. '
             f"share: of the {'total variance, residual included' if (rt['share_of'] == 'total').all() else 'random-effect variance (this family has no residual on the link scale)'}.")
         lines += textwrap.wrap(text, width=76, initial_indent='  ', subsequent_indent='  ')
+        for t in failed:
+            lines.append(f'  {t}: the model without it did not converge; not tested.')
         lines.append('')
         return lines
 
@@ -9369,11 +9402,14 @@ class Kbstat(CurveMixin):
                 lines.append(f'    each {unit}\'s own contrasts -> '
                              f'{self._table_file("RandomContrasts_" + stem)}, '
                              f'RandomContrasts_{stem}.png')
+                ratio = 'ratio' in ct.columns
                 for (f, c, by), d in ct.groupby(['factor', 'contrast', 'by'], sort=False):
                     sd = float(np.std(d['estimate'], ddof=1)) if len(d) > 1 else float('nan')
-                    lines.append(f'    {c}{" (" + by + ")" if by else ""}: fixed {d["fixed"].iloc[0]:.4g}, '
-                                 f'per {unit} {d["estimate"].min():.4g} to {d["estimate"].max():.4g} '
-                                 f'(SD of the estimates {sd:.3g})')
+                    v = d['ratio'] if ratio else d['estimate']
+                    fx = d['ratio_fixed'].iloc[0] if ratio else d['fixed'].iloc[0]
+                    lines.append(f'    {c}{" (" + by + ")" if by else ""}: fixed {fx:.4g}, '
+                                 f'per {unit} {v.min():.4g} to {v.max():.4g} '
+                                 f'(SD of the {"log ratios" if ratio else "estimates"} {sd:.3g})')
         text = (
             'Modes (BLUPs) are shrunk towards 0, the more so the less data a group has and the '
             'smaller the variance of its term, so their spread understates the true spread '

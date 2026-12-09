@@ -49,7 +49,7 @@ from ._info import info              # noqa: E402
 
 _openrlib_log.setLevel(_level)
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 __release_date__ = "2026-12-09"    # bumped with __version__ at every release
 # Private copies, taken before any user code runs. Reports (Summary.txt) read
 # these, so assigning to kbstatpy.version or kbstatpy.__version__ changes only
