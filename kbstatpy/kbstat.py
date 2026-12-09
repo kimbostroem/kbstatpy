@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from .options import KbstatOptions
 from ._glmmtmb import GlmmTMB
 from ._clmm import Clmm
+from . import _ranef
 from ._curve_kbstat import CurveMixin, _CURVE_NODE, _CURVE_ROW
 from ._scriptdir import (chdir as _chdir,
                          script_dir as _script_dir)
@@ -188,6 +189,9 @@ class ModelResult:
     fig_data: object = None       # data plot figure
     fig_diagnostics: object = None  # diagnostics figure
     model_comparison: object = None  # ML criteria per fixed-effect structure, or None
+    random_effects: object = None   # variance per random term (DataFrame), or None
+    random_test: object = None      # likelihood-ratio tests of random terms, or None
+    random_estimates: object = None  # {term: {'modes', 'contrasts', 'fig'}}, or None
     profile_across: object = None   # level-wise profile result dict, or None
     trend: object = None            # {ordered variable: trend result dict}, or None
     fig_profile_across: object = None  # profile plot figure, or None
@@ -296,6 +300,9 @@ class Kbstat(CurveMixin):
         self.n_obs_fit     = None             # rows the fit actually used (set in _construct_and_fit)
         self.dropped_missing = None           # (rows, columns) left out for a missing factor or id value
         self.model_comparison_table = None    # ML criteria per fixed-effect structure (opt-in)
+        self.random_effects_table = None      # variance per random term (set after the fit)
+        self.random_test_table = None         # LRT of random terms (options.random_test)
+        self.random_estimates = None          # {term: {'modes', 'contrasts', 'fig'}} (options.random_estimates)
         self.intercept_test: dict = None      # test of the mean, intercept-only models (set in anova)
         self.output: Output = None            # populated by run(); read or pass to save()
 
@@ -973,6 +980,12 @@ class Kbstat(CurveMixin):
         if o.correlation_correction in ('', None):
             o.correlation_correction = 'holm'
         o.table_out = self._table_formats(o.table_out)
+        # random_test: a list of tests, each a list of grouping terms dropped
+        # together ('a + b' is one joint test), or 'all'. random_estimates: a
+        # list of single terms, or 'all'. Idempotent, like the rest, since run()
+        # and fit() both normalise.
+        o.random_test = _ranef.parse_term_list(o.random_test, allow_joint=True)
+        o.random_estimates = _ranef.parse_term_list(o.random_estimates, allow_joint=False)
         # y_scale: normalize + validate ('linear' | 'log')
         ys = (o.y_scale or 'linear')
         o.y_scale = str(ys).strip().lower() or 'linear'
@@ -1567,6 +1580,8 @@ class Kbstat(CurveMixin):
         'profile_across': 'not available for ordinal models yet',
         'ordered': 'not available for ordinal models yet',
         'curve': 'not available for ordinal models',
+        'random_test': 'not available for ordinal models yet',
+        'random_estimates': 'not available for ordinal models yet',
     }
 
     def _check_ordinal_options(self):
@@ -1882,6 +1897,9 @@ class Kbstat(CurveMixin):
                 fig_proportions=getattr(worker, 'fig_proportions', None),
                 vif=worker.vif_table,
                 model_comparison=getattr(worker, 'model_comparison_table', None),
+                random_effects=getattr(worker, 'random_effects_table', None),
+                random_test=getattr(worker, 'random_test_table', None),
+                random_estimates=getattr(worker, 'random_estimates', None),
                 summary=worker._summary_text() if worker.model is not None else '',
                 data=worker._data_for_export(),
                 fig_data=worker.fig_data,
@@ -1977,6 +1995,9 @@ class Kbstat(CurveMixin):
                 fig_proportions=getattr(worker, 'fig_proportions', None),
                 vif=worker.vif_table,
                 model_comparison=getattr(worker, 'model_comparison_table', None),
+                random_effects=getattr(worker, 'random_effects_table', None),
+                random_test=getattr(worker, 'random_test_table', None),
+                random_estimates=getattr(worker, 'random_estimates', None),
                 summary=summary,
                 data=worker._data_for_export(),
                 fig_data=worker.fig_data,
@@ -2036,6 +2057,9 @@ class Kbstat(CurveMixin):
                 fig_proportions=getattr(self, 'fig_proportions', None),
                 vif=self.vif_table,
                 model_comparison=getattr(self, 'model_comparison_table', None),
+                random_effects=getattr(self, 'random_effects_table', None),
+                random_test=getattr(self, 'random_test_table', None),
+                random_estimates=getattr(self, 'random_estimates', None),
                 summary=self._summary_text(),
                 data=self._data_for_export(),
                 fig_data=self.fig_data,
@@ -2116,6 +2140,7 @@ class Kbstat(CurveMixin):
         self._ordinal_extras()
         if self.options.model_comparison:
             self.model_comparison_table = self._compare_model_structures()
+        self._random_effects_outputs()
         if self.options.profile_across:
             self.profile_across()
         if self.options.ordered:
@@ -2863,12 +2888,15 @@ class Kbstat(CurveMixin):
             return float('nan')
 
     def _variance_components(self):
-        """Variance components of a Gaussian LMM, or None.
+        """Variance components of a mixed model, or None.
 
-        A list of (group, term, variance) rows from lme4::VarCorr, residual
-        last; covariances between random terms are left out. Only for lmer
-        fits, where the residual variance is on the scale of y and the shares
-        are therefore interpretable as such.
+        A list of (group, term, variance) rows from VarCorr, residual last
+        where there is one; covariances between random terms are left out.
+        For lmer the residual is on the scale of y. For glmmTMB the variances
+        are on the link scale, and a residual is added only where the family
+        has a link-scale residual to compare them with
+        (_glmm_residual_variance); without one there is no residual row, and
+        no shares or ICC can be formed.
         """
         if isinstance(self.model, Clmm):
             # On the latent scale, whose residual variance is fixed by the
@@ -2881,6 +2909,17 @@ class Kbstat(CurveMixin):
                      'loglog': np.pi ** 2 / 6}.get(self.model.link)
             # cauchit: the Cauchy has no variance, so there are no shares.
             return rows + [('Residual', '', resid)] if resid else None
+        if isinstance(self.model, GlmmTMB):
+            if self._re_engine() is None:
+                return None
+            try:
+                rows = _ranef.variance_rows_glmmtmb(self.model.r_model)
+            except Exception:
+                return None
+            if not rows:
+                return None
+            resid = self._glmm_residual_variance()
+            return rows + [('Residual', '', resid)] if resid is not None else rows
         if not isinstance(self.model, Lmer):
             return None
         import rpy2.robjects.pandas2ri as p2ri
@@ -3941,9 +3980,9 @@ class Kbstat(CurveMixin):
         and the correlation is the repeated-measures correlation (rmcorr,
         Bakdash & Marusich 2017): both variables are residualised on one
         intercept per unit, so only within-unit covariation counts, and the df
-        are N - k - 1 rather than N - 2. A nested id ('subject/trial') gives one
+        are N - k - 1 rather than N - 2. A nested id ('subject/measurement') gives one
         r per level: between subjects on subject means, within subject on
-        trial means (the main result), within trial on the rows. The
+        measurement means (the main result), within measurement on the rows. The
         between-unit r is reported alongside. With one row per unit there is
         nothing within units, and plain Pearson is used.
 
@@ -4028,7 +4067,7 @@ class Kbstat(CurveMixin):
                 deepest = i + 1 == len(depth)
                 if deepest and i > 0 and int(complete.groupby(
                         depth[i], observed=True).size().max()) <= 1:
-                    break          # one row per trial: the trial is the row
+                    break          # one row per measurement: the measurement is the row
                 levels.append(dict(
                     key='' if i == 0 else 'within_' + re.sub(r'\W+', '_', names[i]),
                     label=f'within {names[i]}',
@@ -4128,8 +4167,9 @@ class Kbstat(CurveMixin):
                            f"are, the within-{names[0]} r mixes cycle-to-cycle "
                            "scatter with differences between conditions, and its df "
                            "count every cycle as independent. Nest the cells in the "
-                           f"id: id = '{names[0]}/{':'.join(xs)}', or name a trial "
-                           f"column: id = '{names[0]}/trial'.")
+                           f"id: id = '{names[0]}/{':'.join(xs)}', or name a "
+                           f"measurement column (one value per continuous recording): "
+                           f"id = '{names[0]}/measurement'.")
                     warnings.warn(msg, stacklevel=2)
                     notes.append('Warning: ' + msg)
 
@@ -4190,9 +4230,9 @@ class Kbstat(CurveMixin):
         """options.id as the nesting levels a correlation is computed at.
 
         Returns (depth, names, notes): depth[i] are the columns whose combination
-        identifies a unit at nesting depth i ('subject/trial' -> [['subject'],
-        ['subject', 'trial']]), names[i] that level's name for messages
-        ('subject', 'trial'). The nesting syntax is the models' own: '/' nests,
+        identifies a unit at nesting depth i ('subject/measurement' -> [['subject'],
+        ['subject', 'measurement']]), names[i] that level's name for messages
+        ('subject', 'measurement'). The nesting syntax is the models' own: '/' nests,
         ':' combines ('subject/orthosis:speed' nests the condition cells in the
         subject). A crossed second grouping factor has no place in a
         correlation and is ignored, with a note.
@@ -4266,9 +4306,10 @@ class Kbstat(CurveMixin):
             if len(depth) == 1 and not any(n.startswith('Warning: Rows repeat') for n in notes):
                 L.append(f"Each row counts as one repeated measurement of its {unit}. If "
                          f"rows are repeated cycles of the same condition (several "
-                         f"strides of one trial), they are not independent repeats: "
-                         f"use a nested id, e.g. id = '{unit}/trial', so the main r is "
-                         f"computed on trial means.")
+                         f"strides of one measurement, i.e. one continuous recording), "
+                         f"they are not independent repeats: use a nested id, e.g. "
+                         f"id = '{unit}/measurement', so the main r is computed on "
+                         f"measurement means.")
             L.append("rmcorr assumes one slope shared by all "
                      f"{unit}s. For individual slopes or a non-normal outcome fit the "
                      f"mixed model y ~ x{' + ' + ' + '.join(control) if control else ''} "
@@ -4771,6 +4812,17 @@ class Kbstat(CurveMixin):
                 self._write_fig(res.fig_proportions, d, 'Proportions', html=False, tight=True)
             if getattr(res, 'model_comparison', None) is not None and len(res.model_comparison):
                 self._write_table(res.model_comparison, d, 'ModelComparison')
+            if getattr(res, 'random_effects', None) is not None and len(res.random_effects):
+                self._write_table(res.random_effects, d, 'RandomEffects')
+            if getattr(res, 'random_test', None) is not None and len(res.random_test):
+                self._write_table(res.random_test, d, 'RandomTest')
+            for term, est in (getattr(res, 'random_estimates', None) or {}).items():
+                stem = self._safe_name(term.replace(':', '_'))
+                self._write_table(est['modes'], d, f'RandomEstimates_{stem}')
+                if est.get('contrasts') is not None:
+                    self._write_table(est['contrasts'], d, f'RandomContrasts_{stem}')
+                if est.get('fig') is not None:
+                    self._write_fig(est['fig'], d, f'RandomContrasts_{stem}', html=False, tight=True)
             if res.data is not None:
                 res.data.to_csv(os.path.join(d, 'Data.csv'), index=False)
                 print(f'Saved Data.csv to {d}')
@@ -8405,6 +8457,8 @@ class Kbstat(CurveMixin):
                     ]
 
         lines += self._variance_component_lines()
+        lines += self._random_test_lines()
+        lines += self._random_estimates_lines()
 
         # --- Model-structure comparison (opt-in) ---
         mc = getattr(self, 'model_comparison_table', None)
@@ -8794,15 +8848,53 @@ class Kbstat(CurveMixin):
         if not vc:
             return []
         total = sum(v for _, _, v in vc)
+        has_resid = vc[-1][0] == 'Residual'
+        glmm = isinstance(self.model, GlmmTMB)
+        pct = glmm and self._fitted_link() == 'log'
         w = max(8, *(len(self._disp_term(g)) for g, _, _ in vc))
         tw = max(12, *(len(self._disp_term(t)) for _, t, _ in vc))
         lines = ['VARIANCE COMPONENTS', '-------------------',
-                 f'  {"group":<{w}}  {"term":<{tw}} {"variance":>10} {"SD":>9} {"share":>7}']
+                 f'  {"group":<{w}}  {"term":<{tw}} {"variance":>10} {"SD":>9}'
+                 + (f' {"SD %":>7}' if pct else '') + (f' {"share":>7}' if has_resid else '')]
         for g, term, v in vc:
             lines.append(f'  {self._disp_term(g):<{w}}  {self._disp_term(term):<{tw}} {v:10.4g} '
-                         f'{np.sqrt(v):9.4g} {v / total:7.1%}')
+                         f'{np.sqrt(v):9.4g}'
+                         + (f' {100 * (np.exp(np.sqrt(v)) - 1):6.1f}%' if pct else '')
+                         + (f' {v / total:7.1%}' if has_resid else ''))
+        if glmm:
+            fam, link = self._family(), self._fitted_link()
+            note = f'Variances are on the {link} (link) scale. '
+            if pct:
+                note += ('SD %: 100 (exp(SD) - 1), how much larger the response of a group one '
+                         'SD above average is (one SD below: 100 (1 - exp(-SD)) smaller). ')
+            if has_resid and fam == 'Gamma':
+                note += ('The residual is the variance of log y around its mean for a gamma '
+                         'with this dispersion, trigamma(1 / sigma^2); shares and ICCs are '
+                         'on the log scale. ')
+            elif has_resid:
+                note += (f'The residual is that of the latent variable the {link} link implies, '
+                         'fixed, not estimated; shares and ICCs are on that latent scale. ')
+            else:
+                note += (f'The {fam} family has no residual variance on this scale that does '
+                         'not depend on the mean, so no shares or ICC are given. ')
+            lines += textwrap.wrap(note.strip(), width=72, initial_indent='  ',
+                                   subsequent_indent='  ')
         intercepts_only = all(t in ('(Intercept)', '') for _, t, _ in vc)
-        if intercepts_only and total > 0:
+        # A term that crosses the grouping factor with a fixed factor
+        # (subject:condition) is an individual-response term, not a nested
+        # rater or occasion, and the ICC wording below would misdescribe it.
+        _xf = set(self.options.x or [])
+        crossed_fixed = [g for g, _, _ in vc
+                         if g != 'Residual' and set(g.split(':')) & _xf]
+        if not has_resid:
+            pass
+        elif crossed_fixed:
+            lines += textwrap.wrap(
+                'No ICC: ' + ', '.join(crossed_fixed) + ' cross' + ('es' if len(crossed_fixed) == 1 else '')
+                + ' the grouping factor with a fixed factor, a term for individual responses, '
+                'for which no single ICC is standard. The shares say how the variance divides.',
+                width=72, initial_indent='  ', subsequent_indent='  ')
+        elif intercepts_only and total > 0:
             adjusted = not self._intercept_only()
             var = {g: v for g, _, v in vc if g != 'Residual'}
             # nested terms (subject:rater, from subject/rater): two values of the same
@@ -8852,6 +8944,310 @@ class Kbstat(CurveMixin):
                 f'is fixed by the {self.model.link} link '
                 + {'logit': '(pi^2 / 3), ', 'probit': '(1), '}.get(self.model.link, '(pi^2 / 6), ')
                 + 'not estimated.', width=72, initial_indent='  ', subsequent_indent='  ')
+        lines.append('')
+        return lines
+
+    def _re_engine(self):
+        """'lmer' or 'glmmTMB' for a fitted model with random effects, else None."""
+        if isinstance(self.model, Lmer):
+            return 'lmer'
+        if isinstance(self.model, GlmmTMB) and getattr(self.model, 'r_model', None) is not None:
+            return 'glmmTMB' if _ranef.split_random(str(self.model.formula))[2] else None
+        return None
+
+    def _glmm_residual_variance(self):
+        """The link-scale residual variance of a glmmTMB family, or None.
+
+        Gamma with a log link: the variance of log y given its mean,
+        trigamma(shape), shape = 1 / sigma^2 in glmmTMB's parametrisation
+        (sigma is the coefficient of variation) -- the distribution-specific
+        variance of Nakagawa, Johnson & Schielzeth (2017), exact for the gamma,
+        where their lognormal approximation log(1 + sigma^2) is not. Binomial:
+        the variance of the latent logistic (pi^2 / 3) or normal (1)
+        distribution the link implies. Every other family has none that does
+        not depend on the mean, and a dispersion model makes the gamma's
+        depend on the cell, so then there is no single residual.
+        """
+        family, link = self._family(), self._fitted_link()
+        if family == 'Gamma' and link == 'log' and not getattr(self, '_dispformula_used', ''):
+            try:
+                sigma = float(ro.r('sigma')(self.model.r_model)[0])
+                return float(ro.r('trigamma')(1.0 / sigma ** 2)[0])
+            except Exception:
+                return None
+        if family == 'binomial':
+            return {'logit': np.pi ** 2 / 3, 'probit': 1.0,
+                    'cloglog': np.pi ** 2 / 6}.get(link)
+        return None
+
+    def _random_effects_table(self):
+        """RandomEffects.csv: variance and SD per random term on the link
+        scale; for a log link the SD as a percentage, 100 (exp(SD) - 1): a
+        group one SD above average has a response that much larger; and the
+        share of the total where a residual exists."""
+        vc = self._variance_components()
+        if not vc:
+            return None
+        has_resid = vc[-1][0] == 'Residual'
+        total = sum(v for _, _, v in vc)
+        df = pd.DataFrame({'group': [g for g, _, _ in vc], 'term': [t for _, t, _ in vc],
+                           'variance': [v for _, _, v in vc]})
+        df['SD'] = np.sqrt(df['variance'])
+        if self._fitted_link() == 'log':
+            df['SD_percent'] = 100 * (np.exp(df['SD']) - 1)
+        if has_resid and total > 0:
+            df['share'] = df['variance'] / total
+        return df
+
+    def _random_effects_outputs(self):
+        """Variance table always; the tests and per-group estimates on request."""
+        try:
+            self.random_effects_table = self._random_effects_table()
+        except Exception as exc:
+            warnings.warn(f'Variance components could not be extracted ({exc}).', stacklevel=2)
+            self.random_effects_table = None
+        o = self.options
+        if not (o.random_test or o.random_estimates):
+            return
+        if self._re_engine() is None:
+            warnings.warn('random_test and random_estimates need a model with random '
+                          'effects (options.id, or a formula with (1 | group)); ignored.',
+                          stacklevel=2)
+            return
+        if o.random_test:
+            self.random_test_table = self._random_test()
+        if o.random_estimates:
+            self.random_estimates = self._random_estimates_compute()
+
+    def _fit_data(self):
+        """The rows the model was fitted on (flagged outliers left out)."""
+        data = self.data
+        if 'is_outlier' in data.columns:
+            data = data[~data['is_outlier']]
+        return data
+
+    def _random_term_names(self, terms):
+        out = []
+        for t in terms:
+            if t['group'] not in out:
+                out.append(t['group'])
+        return out
+
+    def _unknown_random_term(self, option, name, available):
+        return ValueError(
+            f"options.{option}: {name!r} is not a random term of the model. Its random "
+            f"terms are: {', '.join(available)}. Write a term as in the formula, e.g. "
+            f"'subject:condition'; the order of the factors does not matter.")
+
+    def _random_test(self):
+        """Likelihood-ratio test of each requested set of random terms.
+
+        The reduced model is the fitted formula without those terms, fitted on
+        the same rows. lmer: REML in both, which is valid because the fixed
+        part is identical and less biased than ML (lmerTest::ranova does the
+        same; anova(refit = FALSE) agrees); a model left without random terms
+        is fitted by lm, whose REML likelihood is comparable. glmmTMB: ML.
+        """
+        engine = self._re_engine()
+        r_obj = self.model.r_model if engine == 'glmmTMB' else getattr(
+            self.model, 'r_model', getattr(self.model, 'model_obj', None))
+        lhs, fixed, terms = _ranef.split_random(str(self.model.formula))
+        available = self._random_term_names(terms)
+        have = {_ranef.group_key(g) for g in available}
+        reqs = ([[g] for g in available] if self.options.random_test == 'all'
+                else self.options.random_test)
+        for req in reqs:
+            for name in req:
+                if _ranef.group_key(name) not in have:
+                    raise self._unknown_random_term('random_test', name, available)
+        vc = self._variance_components() or []
+        has_resid = bool(vc) and vc[-1][0] == 'Residual'
+        total = sum(v for _, _, v in vc)
+        total_random = sum(v for g, _, v in vc if g != 'Residual')
+
+        import rpy2.robjects.pandas2ri as p2ri
+        from rpy2.robjects import default_converter
+        from rpy2.robjects.conversion import localconverter
+        with localconverter(default_converter + p2ri.converter):
+            ro.globalenv['._kbstat_rt_data'] = self._fit_data()
+        ll = ro.r('function(m, reml) { l <- if (is.na(reml)) logLik(m) else logLik(m, REML = reml); '
+                  'c(as.numeric(l), attr(l, "df"), nobs(m)) }')
+        reml = (bool(ro.r('lme4::isREML')(r_obj)[0]) if engine == 'lmer' else None)
+        full = np.array(ll(r_obj, ro.NA_Logical if reml is None else reml))
+        rows = []
+        for req in reqs:
+            keys = {_ranef.group_key(n) for n in req}
+            kept = [t for t in terms if _ranef.group_key(t['group']) not in keys]
+            f0 = _ranef.assemble(lhs, fixed, kept)
+            try:
+                if engine == 'lmer':
+                    rf = 'TRUE' if reml else 'FALSE'
+                    if kept:
+                        m0 = ro.r(f'lme4::lmer({f0}, data = ._kbstat_rt_data, REML = {rf})')
+                    else:
+                        m0 = ro.r(f'lm({f0}, data = ._kbstat_rt_data)')
+                    red = np.array(ll(m0, reml))
+                else:
+                    mdl = self.model
+                    disp = f', dispformula = {mdl.dispformula}' if mdl.dispformula else ''
+                    w = f', weights = `{mdl.weights}`' if mdl.weights else ''
+                    n = int(mdl.max_iterations)
+                    m0 = ro.r(f'suppressWarnings(glmmTMB::glmmTMB({f0}, data = ._kbstat_rt_data, '
+                              f'family = {mdl._family_expr()}{disp}{w}, control = '
+                              f'glmmTMB::glmmTMBControl(optCtrl = list(iter.max = {n}, '
+                              f'eval.max = {n}))))')
+                    red = np.array(ll(m0, ro.NA_Logical))
+            except Exception as exc:
+                warnings.warn(f"random_test: the model without {' + '.join(req)} could not "
+                              f"be fitted ({exc}); left out.", stacklevel=2)
+                continue
+            if red[2] != full[2]:
+                warnings.warn(f"random_test: the model without {' + '.join(req)} uses "
+                              f"{int(red[2])} rows, the full model {int(full[2])}; the "
+                              "likelihoods are not comparable. Left out.", stacklevel=2)
+                continue
+            lr = max(0.0, 2 * (full[0] - red[0]))
+            dfree = int(round(full[1] - red[1]))
+            vrows = [v for g, _, v in vc if g != 'Residual' and _ranef.group_key(g) in keys]
+            nvar = len(vrows)
+            p_naive = float(stats.chi2.sf(lr, dfree)) if dfree > 0 else float('nan')
+            p = _ranef.chibar_p(lr, nvar) if nvar == dfree and nvar > 0 else float('nan')
+            var = float(sum(vrows))
+            base = total if has_resid else total_random
+            rows.append({'terms': ' + '.join(req), 'df': dfree, 'variances': nvar,
+                         'logLik_full': full[0], 'logLik_reduced': red[0], 'LR': lr,
+                         'p_naive': p_naive, 'p': p, 'variance': var,
+                         'share': var / base if base > 0 else float('nan'),
+                         'share_of': 'total' if has_resid else 'random'})
+        self._random_test_reml = bool(reml)
+        return pd.DataFrame(rows) if rows else None
+
+    def _random_estimates_compute(self):
+        """Conditional modes per requested term, and each unit's own contrasts
+        where the term crosses the unit with fixed factors."""
+        engine = self._re_engine()
+        r_obj = self.model.r_model if engine == 'glmmTMB' else getattr(
+            self.model, 'r_model', getattr(self.model, 'model_obj', None))
+        md = _ranef.modes(r_obj, engine)
+        groups = list(dict.fromkeys(md['group']))
+        reqs = ([[g] for g in groups] if self.options.random_estimates == 'all'
+                else self.options.random_estimates)
+        z = float(stats.norm.ppf(1 - self.options.alpha / 2))
+        log_link = self._fitted_link() == 'log'
+        covs = list(self.options.covariate or [])
+        xf = [f for f in (self.options.x or []) if f not in covs and f in self.data.columns]
+        out = {}
+        for (name,) in reqs:
+            key = _ranef.group_key(name)
+            match = [g for g in groups if _ranef.group_key(g) == key]
+            if not match:
+                raise self._unknown_random_term('random_estimates', name, groups)
+            g = match[0]
+            sel = md[md['group'] == g].reset_index(drop=True)
+            vars_ = g.split(':')
+            parts = sel['level'].str.split(':')
+            tab = pd.DataFrame()
+            if (parts.str.len() == len(vars_)).all():
+                for i, v in enumerate(vars_):
+                    tab[v] = parts.str[i]
+            else:
+                tab['level'] = sel['level']
+            tab['term'] = sel['term']
+            tab['estimate'] = sel['estimate']
+            tab['SD'] = sel['SD']
+            tab['CI_low'] = sel['estimate'] - z * sel['SD']
+            tab['CI_high'] = sel['estimate'] + z * sel['SD']
+            if log_link:
+                for c, src in (('ratio', 'estimate'), ('ratio_low', 'CI_low'),
+                               ('ratio_high', 'CI_high')):
+                    tab[c] = np.exp(tab[src])
+            entry = {'modes': tab, 'contrasts': None, 'fig': None}
+            unit = [v for v in vars_ if v not in xf]
+            cellf = [v for v in vars_ if v in xf]
+            if unit and cellf:
+                try:
+                    _, ct = _ranef.combined(r_obj, engine, g, unit, xf)
+                except Exception as exc:
+                    warnings.warn(f"random_estimates: no per-{':'.join(unit)} contrasts for "
+                                  f"{g} ({exc}).", stacklevel=2)
+                    ct = None
+                if ct is not None and len(ct):
+                    ct['random'] = ct['estimate'] - ct['fixed']
+                    ct['CI_low'] = ct['estimate'] - z * ct['SE']
+                    ct['CI_high'] = ct['estimate'] + z * ct['SE']
+                    if log_link:
+                        for c, src in (('ratio', 'estimate'), ('ratio_low', 'CI_low'),
+                                       ('ratio_high', 'CI_high'), ('ratio_fixed', 'fixed')):
+                            ct[c] = np.exp(ct[src])
+                    lead = unit + ['factor', 'contrast', 'by', 'fixed', 'random', 'estimate',
+                                   'SE', 'CI_low', 'CI_high']
+                    ct = ct[lead + [c for c in ct.columns if c not in lead]]
+                    entry['contrasts'] = ct
+                    entry['unit'] = unit
+                    fig = _ranef.forest_figure(
+                        ct, unit, log_link,
+                        f"{self._disp(self.options.y if isinstance(self.options.y, str) else '')}"
+                        f": each {':'.join(unit)}'s own contrast ({g}), "
+                        f"{100 * (1 - self.options.alpha):g}% interval")
+                    self._show_fig(fig)
+                    entry['fig'] = fig
+            out[g] = entry
+        return out
+
+    def _random_test_lines(self) -> list:
+        rt = self.random_test_table
+        if rt is None or not len(rt):
+            return []
+        w = max(12, *(len(t) for t in rt['terms']))
+        lines = ['TEST OF RANDOM TERMS (likelihood ratio)', '---------------------------------------',
+                 f'  {"term(s) dropped":<{w}} {"df":>3} {"LR":>9} {"p naive":>9} {"p":>9}'
+                 f' {"variance":>10} {"share":>7}']
+        for r in rt.itertuples():
+            p = '   (n/a)' if np.isnan(r.p) else f'{r.p:9.4g}'
+            lines.append(f'  {r.terms:<{w}} {r.df:3d} {r.LR:9.3f} {r.p_naive:9.4g} {p:>9}'
+                         f' {r.variance:10.4g} {r.share:7.1%}')
+        reml = getattr(self, '_random_test_reml', False)
+        text = (
+            'Each row compares the model with and without the term(s): a small p says the '
+            'grouping factor varies beyond what the other terms explain. '
+            + ('Both models are fitted by REML, valid here because their fixed parts are the '
+               'same. ' if reml else 'Both models are fitted by maximum likelihood. ')
+            + 'A variance tested at 0 lies on the edge of its range, so the LR is not chi2(df): '
+            'p is from the mixture of chi2_0 ... chi2_k with binomial weights (for one variance, '
+            'half the naive p). p naive is conservative. Where the dropped term has '
+            'correlation parameters the mixture does not apply and p is n/a. '
+            f"share: of the {'total variance, residual included' if (rt['share_of'] == 'total').all() else 'random-effect variance (this family has no residual on the link scale)'}.")
+        lines += textwrap.wrap(text, width=76, initial_indent='  ', subsequent_indent='  ')
+        lines.append('')
+        return lines
+
+    def _random_estimates_lines(self) -> list:
+        est = self.random_estimates
+        if not est:
+            return []
+        lines = ['PER-GROUP ESTIMATES (conditional modes)', '---------------------------------------']
+        for g, e in est.items():
+            stem = self._safe_name(g.replace(':', '_'))
+            lines.append(f'  {g}: {len(e["modes"])} modes -> {self._table_file("RandomEstimates_" + stem)}')
+            ct = e.get('contrasts')
+            if ct is not None:
+                unit = ':'.join(e.get('unit', []))
+                lines.append(f'    each {unit}\'s own contrasts -> '
+                             f'{self._table_file("RandomContrasts_" + stem)}, '
+                             f'RandomContrasts_{stem}.png')
+                for (f, c, by), d in ct.groupby(['factor', 'contrast', 'by'], sort=False):
+                    sd = float(np.std(d['estimate'], ddof=1)) if len(d) > 1 else float('nan')
+                    lines.append(f'    {c}{" (" + by + ")" if by else ""}: fixed {d["fixed"].iloc[0]:.4g}, '
+                                 f'per {unit} {d["estimate"].min():.4g} to {d["estimate"].max():.4g} '
+                                 f'(SD of the estimates {sd:.3g})')
+        text = (
+            'Modes (BLUPs) are shrunk towards 0, the more so the less data a group has and the '
+            'smaller the variance of its term, so their spread understates the true spread '
+            '(use the variance in VARIANCE COMPONENTS for that). Intervals are 1 - alpha '
+            'prediction intervals on the link scale. An interval that excludes 0 is not a '
+            'per-group significance test, and counting such groups does not estimate how many '
+            'respond: whether groups differ at all is what random_test answers.')
+        lines += textwrap.wrap(text, width=76, initial_indent='  ', subsequent_indent='  ')
         lines.append('')
         return lines
 

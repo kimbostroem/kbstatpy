@@ -294,6 +294,8 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `kr_max_obs` | int | Default `5000`. Above this, `df_method='auto'` takes Satterthwaite. A cost threshold, not a statistical one; `0` removes it |
 | `test_value` | float | Default `None` (tests against 0). Value the mean is tested against in an intercept-only model, in the units of y; drawn as a dashed line in the data plot. Ignored, with a warning, when `x` or `covariate` is set |
 | `model_comparison` | bool | Default `False`. Report AIC/BIC for a ladder of fixed-effect structures beside the fitted one. With `formula`, your model is refitted beside the ladder and matched to it by likelihood: a rung with the same fit is marked fitted (`same fit` if written differently, e.g. `a + a:b` for `a * b`), and a model equal to none gets its own row. **A report, not a selection**, see [Model structure](STATISTICAL_NOTES.md#model-structure-and-why-kbstatpy-will-not-pick-one-for-you) |
+| `random_test` | str or list | Default `''`. Likelihood-ratio test of random terms: does a grouping factor vary beyond what the other terms explain? `'subject:condition'` drops that term and refits; `'a, b'` (or a list) tests each separately; `'a + b'` drops both jointly; `'all'` tests every term on its own. p is boundary-corrected (for one variance, half the naive p, which is reported beside it). lmer by REML, glmmTMB by ML. Writes `RandomTest.csv`. See [Random effects](STATISTICAL_NOTES.md#random-effects-variance-components-tests-and-per-group-estimates) |
+| `random_estimates` | str or list | Default `''`. Per-group estimates (conditional modes, BLUPs) of the named random terms, or `'all'`, with conditional SD and a 1 − `alpha` interval. For a term crossing the grouping factor with fixed factors (`subject:condition`), also each subject's own contrasts (fixed contrast + modes) with prediction intervals and a forest plot. Modes are shrunk; an interval excluding 0 is **not** a per-subject test. Writes `RandomEstimates_<term>.csv`, `RandomContrasts_<term>.csv/.png` |
 | `remove_outliers_prefit` | bool | Default `False`. Exclude outliers before fitting, by the IQR rule per group |
 | `remove_outliers_postfit` | bool | Default `False`. Exclude outliers after fitting, by Pearson residual, then refit. Combines with the prefit rule |
 | `posthoc_method` | str | Default `'emm'` (emmeans) |
@@ -491,13 +493,13 @@ This produces:
 
 ```python
 options.correlation         = 'knee_flexion, stride_length, KCF, HCF'
-options.id                  = 'subject/trial'    # cycles in trials in subjects
+options.id                  = 'subject/measurement'  # cycles in measurements in subjects
 options.correlation_target  = 'KCF, HCF'         # only these against the rest
 options.correlation_control = 'speed'            # partialled out; categorical is fine
 ```
 
 - `r` is the main result, the common within-person slope as a correlation. `r_between` (on person means, n = number of persons) is reported beside it with its own p: the two can differ in size and even in sign.
-- A **nested id** (`'subject/trial'`, the same syntax as for models) gives one r per level, each with its own df: between subjects on subject means; within subject on trial means with subject intercepts (`r`, the main result); within trial on the rows with trial intercepts (`r_within_trial`). A trial is one continuous measurement with several cycles. The within-trial p is optimistic, since consecutive cycles are autocorrelated, and the summary says so.
+- A **nested id** (`'subject/measurement'`, the same syntax as for models) gives one r per level, each with its own df: between subjects on subject means; within subject on measurement means with subject intercepts (`r`, the main result); within measurement on the rows with measurement intercepts (`r_within_measurement`; the column is named after the id's inner level). A **measurement** is one continuous recording of one subject in one combination of the experimental factors (e.g. subject × condition × speed), with several cycles in it, and has one value per recording in its column. ("Trial" is kept for a repetition of the same condition on the same subject: trial 1, 2, 3 within a cell.) The within-measurement p is optimistic, since consecutive cycles are autocorrelated, and the summary says so.
 - With a **single-level id** on rows that are repeated cycles of the same condition, kbstatpy cannot tell; the summary states the rows and persons used and suggests a nested id. If `options.x` is set and rows repeat within person × x cells, it warns.
 - If every id has one row, there is nothing within persons and plain Pearson is used.
 - Partial correlations are off in this mode (`correlation_partial = True` turns them on); Spearman is not available, and the error names the mixed model to fit instead.
@@ -641,10 +643,14 @@ All files are written into a per-variable subdirectory of `out_dir` (named after
 | `Posthoc.csv` | Pairwise EMM comparisons: response-scale means and CIs, difference with its 95% CI (`diffCI`; a ratio with `ratioCI` under a log or logit link), t/z, p (raw + corrected), SMD (Cohen's d against the total SD of y), effect size label |
 | `Statistics.csv` | Descriptive statistics per group: N, raw mean with its 95% CI (`mean_CI95_*`), SD, SE, median, IQR, and the EMM with its model-based 95% CI (`emm_CI95_*`). With another `alpha`, the CIs are at 1 − `alpha` and the columns named accordingly (`mean_CI90_*`) |
 | `Data.csv` | Copy of the input data as loaded and filtered. With `scale_covariates` on, each scaled covariate appears beside its original as `<name>_scaled` |
-| `Summary.txt` | Human-readable summary: formula, fit stats, ANOVA, post-hoc, and explanatory notes. Its MODEL INFORMATION says where the result came from: kbstatpy version and release date, R and package versions, when it ran, the script, the input file's name with its change date, and the rows `constraints` excluded. For a normal mixed model also the variance components and, where the random part is intercepts only, the ICC, named ICC(1,1), ICC(2,1) or ICC(3,1) to fit the model ([ICC forms](STATISTICAL_NOTES.md#intercept-only-models-the-mean-and-the-icc)) |
+| `Summary.txt` | Human-readable summary: formula, fit stats, ANOVA, post-hoc, and explanatory notes. Its MODEL INFORMATION says where the result came from: kbstatpy version and release date, R and package versions, when it ran, the script, the input file's name with its change date, and the rows `constraints` excluded. For every mixed model also the variance components (on the link scale for a GLMM) and, where the random part is intercepts only and there is a residual to compare with, the ICC, named ICC(1,1), ICC(2,1) or ICC(3,1) to fit the model ([ICC forms](STATISTICAL_NOTES.md#intercept-only-models-the-mean-and-the-icc)) |
 | `DataPlots.pdf/.png/.html` | Data plots with model 95 % CI bar, EMM marker, and significance brackets. Style depends on `plot_style`: violin + jitter scatter (default for continuous outcomes), or observed mean/proportion bars (default for binary outcomes). `show_emm_lines` extends each group's EMM across the panel as a reference line, and `show_group_size` labels each group with its observation count. The `.html` version is interactive: hover over any data point to see its observation index, group, and value; hover over an EMM dot to see the marginal mean. A single plot shows at most three factors (x-axis, column facets, row facets); with a 4th (or further) fixed-effect factor the plot is split into one file per level-combination of the extra factor(s), named `DataPlots_<level>` (e.g. `DataPlots_male`, `DataPlots_female`) |
 | `Diagnostics.pdf/.png/.html` | Six model diagnostic plots: histogram of residuals, Q-Q plot, residuals vs. fitted, lagged residuals, fitted vs. response, and either a random-effects Q-Q plot (for models with a random effect) or a Scale-Location plot (for plain linear models). The distribution panels (histogram, Q-Q) use DHARMa quantile residuals (normal-scaled; ~N(0,1) under a correct model for any family, so they are valid normality checks even for non-Gaussian GLMMs, with a deviance/Pearson fallback if DHARMa is unavailable); the structure panels (residuals vs. fitted, lagged, scale-location) use deviance residuals, which avoid the quantile residuals' boundary capping and suit structure/autocorrelation/homoscedasticity checks. The `.html` version is interactive with hover tooltips on all scatter panels. Inspect after every run — visual diagnostics are more reliable than formal tests (Shapiro–Wilk, Levene, Durbin–Watson) because formal tests have too little power at small n and flag trivial deviations at large n. See [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md#diagnostic-plots) for panel-by-panel interpretation |
 | `<script>.py` / `analysis.py` | The code that created the options (`save_script`), in `out_dir` itself: the script under its own name, or the notebook cell as `analysis.py` with the run call appended, so the folder can be rerun |
+| `RandomEffects.csv` | Every mixed model: variance and SD of each random term, and the residual where the family has one on the link scale (normal: σ²; gamma with log link: the variance of log y, trigamma(1/σ²); binomial: the latent π²/3). Log link: `SD_percent` = 100 (exp(SD) − 1). `share` of the total where a residual exists |
+| `RandomTest.csv` | `random_test`: per test the terms dropped, df, both log-likelihoods, LR, naive p, boundary-corrected p, the dropped variance and its share |
+| `RandomEstimates_<term>.csv` | `random_estimates`: each level's conditional mode with conditional SD and interval (log link: also as a ratio) |
+| `RandomContrasts_<term>.csv/.png` | `random_estimates`, for a term like `subject:condition`: each subject's own contrasts of the fixed factor (by any factor it interacts with), split into fixed and random part, with prediction-error SE and interval, and a forest plot |
 | `Correlation.pdf/.png` | Scatter plot grid for `options.correlation` variables |
 | `CorrelationTable.pdf/.png` | Colour-coded lower-triangle correlation table; `n.s.` on non-significant pairs |
 | `Correlation.csv` | Pairwise r with 95 % CI, n, df, p, `p_adj`, significance, Cohen's r label; with `id` also `r_between` and, for a nested id, `r_within_<level>`, each with n, df, p and `p_adj` |
@@ -670,7 +676,7 @@ The effect size labels use Cohen's small, medium and large values as lower thres
 
 ## Demo scripts
 
-Twenty-three worked examples are included in the `demos/` folder; each demo's script
+Twenty-seven worked examples are included in the `demos/` folder; each demo's script
 docstring and notebook intro cell explain its dataset and statistical content.
 Run any demo with:
 
@@ -707,6 +713,7 @@ python3 demos/scripts/demo_01_unpaired.py
 | `demo_23_beta_binomial.py` | `cbpp.csv` | Successes out of n trials with `binomial_n`: new cases out of herd size, fitted as binomial and as beta-binomial; the binomial's Pearson dispersion points to the beta-binomial, which is better by 6 AIC and widens the too-narrow binomial intervals |
 | `demo_24_ordinal.py` | `wine.csv` | Ordered categories with `distribution = 'ordinal'`: bitterness ratings 1–5 of nine judges, temperature × skin contact; expected categories, odds ratios, category probabilities and the proportional-odds test, and the same data as text categories with `y_levels` |
 | `demo_25_repeated_correlation.py` | `bland1995.csv`, `gait.csv` (simulated) | Repeated-measures correlation with `id`: within-subject r = −0.51 against a between-subject r of 0.08 (as R's `rmcorr`); then gait cycles in trials in participants, `id = 'subject/trial'`, with `correlation_target` and `correlation_control = 'speed'`. Pooled naively, knee flexion and KCF give r = −0.11 on 1438 df; within participants r = 0.84, between them −0.92 |
+| `demo_26_random_effects.py` | `insoles.csv` (simulated) | Random effects: per-subject t-tests on strides call two recordings of the same insole "different" as often as two insoles; the variance components, `random_test` of the individual-response terms (`subject:condition`) against recording noise (`measurement`), and each subject's own insole contrast with `random_estimates` |
 
 **Equivalence to classical tests** (demos 0–5) — see [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md):
 
@@ -737,6 +744,7 @@ python3 demos/scripts/demo_01_unpaired.py
 - **Demo 20** — `in_file` reads a whole folder, one file per subject, and `file_vars` reads the subject ID from the file names
 - **Demo 21** — `curve` tests whole curves, SPM1D-style: an F curve per term, a t curve per comparison, one threshold per curve from random field theory
 - **Demo 22** — `model_comparison` reports which fixed-effect structure the data support, next to the analysis and without changing it; within 2 AIC the criteria do not choose, and a formula is matched to the structures by likelihood, not by its text
+- **Demo 26** — whether subjects respond differently is a question about a variance: `random_test` compares `subject:condition` with the recording-to-recording noise, where counting "significant" subjects counts the noise
 
 The demo datasets are already included as CSVs in `demos/data/`. You only need
 to regenerate them if you change `export_datasets.R`:
@@ -797,6 +805,7 @@ results inline:
 | 23 · Successes out of n: binomial and beta-binomial (`binomial_n`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_23_beta_binomial.ipynb) |
 | 24 · Ordered categories (`distribution = 'ordinal'`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_24_ordinal.ipynb) |
 | 25 · Repeated-measures correlation (`id` in a correlation) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_25_repeated_correlation.ipynb) |
+| 26 · Random effects: variances, tests, per-subject estimates (`random_test`, `random_estimates`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_26_random_effects.ipynb) |
 
 ---
 

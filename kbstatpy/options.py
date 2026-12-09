@@ -344,6 +344,29 @@ class KbstatOptions:
     # more with random slopes, which dominate the cost far more than row count.
     model_comparison: bool = False
 
+    # Likelihood-ratio test of random terms: does a grouping factor vary
+    # beyond what the other terms already explain? Each named term is dropped
+    # and the model refitted without it (lmer by REML, since the fixed part is
+    # the same in both; glmmTMB by ML). 'subject:condition' tests one term;
+    # 'subject:condition, trial' (or a list) tests each separately;
+    # 'subject:condition + subject:condition:speed' drops both jointly; 'all'
+    # tests every term on its own. A variance tested at 0 is on the edge of
+    # its range, so p uses the chi-bar-square mixture (for one variance: half
+    # the naive p); the naive p is reported beside it. Written to
+    # RandomTest.csv and Summary.txt. '' (default) = off.
+    random_test: object = ''
+
+    # Per-group estimates of random terms (conditional modes, BLUPs), with
+    # their conditional SD and a 1 - alpha interval: 'subject:condition', a
+    # list, or 'all'. For a term that crosses the grouping factor with fixed
+    # factors (subject:condition), each subject's own contrasts are added: the
+    # fixed contrast plus the difference of that subject's modes, with
+    # prediction-error intervals, and a forest plot. Modes are shrunk towards
+    # 0, and an interval that excludes 0 is not a per-subject significance
+    # test (STATISTICAL_NOTES.md). Written to RandomEstimates_<term>.csv and
+    # RandomContrasts_<term>.csv/.png. '' (default) = off.
+    random_estimates: object = ''
+
     # The value the mean is tested against in an intercept-only model
     # (`y ~ 1`, `y ~ 1 + (1 | id)`: no x and no covariate), in the units of y.
     # Without a random effect this is the one-sample t-test. None (default)

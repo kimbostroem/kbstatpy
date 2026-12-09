@@ -1,11 +1,26 @@
 # Changes
 
+## [2.1.0] - 2026-12-09
+
+### Features
+
+- Every mixed model now reports its variance components in `Summary.txt` and `RandomEffects.csv`, GLMMs included: variance and SD per random term on the link scale, with a log link also as a percentage. Shares and ICC are given where the family has a residual on that scale (normal, gamma with log link, binomial).
+- `random_test` runs a likelihood-ratio test of random terms, singly or jointly (`'subject:condition + subject:condition:speed'`), or `'all'`: does a grouping factor vary beyond what the other terms explain? The p is boundary-corrected; the naive p is reported beside it. `RandomTest.csv`.
+- `random_estimates` exports each group's conditional mode with an interval and, for a term like `subject:condition`, each subject's own contrast (fixed contrast + modes) with prediction intervals and a forest plot.
+- Demo 26 and a section in STATISTICAL_NOTES on testing random effects, shrinkage, and why counting significant subjects on repeated strides misleads.
+
+### Changes
+
+- A variance tested at 0 has half the naive p for one term; the corrected p is the one to report. Per-group intervals are shrunk predictions, not per-subject tests: an interval excluding 0 does not make a subject a responder.
+- Docs, demos 25 and 26 and their data say **measurement** for one continuous recording (a subject in one combination of the conditions, several cycles), `id = 'subject/measurement'`; **trial** now means only a repetition of a condition. Output columns are unchanged: they are named after the id's level.
+- Summary.txt no longer gives an ICC for terms that cross the grouping factor with a fixed factor (e.g. `subject/session` with session fixed), where its rater wording did not apply.
+
 ## [2.0.0] - 2026-12-09
 
 ### Features
 
 - With `options.id` set, `correlation` computes the repeated-measures correlation (rmcorr, Bakdash & Marusich 2017): within-person r, 95 % CI, df = N − persons − 1, p. Results agree with R's `rmcorr` package. The between-person r, on person means, is reported beside it.
-- A nested id (`'subject/trial'`) gives one r per level, each with its own df: between subjects, within subject on trial means (the main result), within trial on the cycles.
+- A nested id (`'subject/measurement'`) gives one r per level, each with its own df: between subjects, within subject on measurement means (the main result), within measurement on the cycles.
 - `correlation_target` correlates only the named variables with the others. `correlation_control` accepts categorical variables.
 - `correlation_correction` corrects the correlations' p across the reported pairs: `'holm'` (default), `'fdr'` or `'none'`. `Correlation.csv` gains `CI_low`, `CI_high`, `n`, `df` and `p_adj`.
 - `CorrelationSummary.txt` states the rows and persons used, the correction and its family size, and the caveats. In repeated-measures mode the scatter plot colours each person and draws the common slope.

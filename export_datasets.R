@@ -153,10 +153,11 @@ write.csv(bland1995, "demos/data/bland1995.csv", row.names = FALSE)
 cat("Exported bland1995.csv\n")
 
 # gait (SIMULATED): 12 participants walk with three orthoses (none, soft,
-# rigid) at two speeds; each of the 6 trials is one continuous measurement of
-# 20 gait cycles. Knee flexion and the joint contact forces of knee (KCF) and
-# hip (HCF, in body weights) are built so that, within a participant, trials
-# with more knee flexion have higher forces, while between participants the
+# rigid) at two speeds. Each of a participant's 6 measurements is one
+# continuous recording, one per orthosis x speed, of 20 gait cycles. Knee
+# flexion and the joint contact forces of knee (KCF) and hip (HCF, in body
+# weights) are built so that, within a participant, measurements with more
+# knee flexion have higher forces, while between participants the
 # relation runs the other way; walking fast raises both. Cycle-to-cycle noise
 # is autocorrelated (AR(1), phi = 0.6), as consecutive strides are.
 set.seed(2026)
@@ -182,7 +183,7 @@ for (s in 1:12) {
     stride_t <- 1.15 + 0.25 * fast + 0.04 * style + rnorm(1, 0, 0.03)
     flex <- flex_t + ar1(20, 2)
     g[[length(g) + 1]] <- data.frame(
-      subject = sprintf("P%02d", s), orthosis = o, speed = sp, trial = tr,
+      subject = sprintf("P%02d", s), orthosis = o, speed = sp, measurement = tr,
       cycle = 1:20,
       stride_length = round(stride_t + ar1(20, 0.03), 3),
       knee_flexion = round(flex, 2),
@@ -192,5 +193,39 @@ for (s in 1:12) {
 }
 write.csv(do.call(rbind, g), "demos/data/gait.csv", row.names = FALSE)
 cat("Exported gait.csv\n")
+
+# --- Demo 26: random effects ---
+# insoles (SIMULATED): 12 participants walk with three insoles (ws, ps, bs) at
+# two speeds; ws and ps are each recorded twice, two weeks apart (date d1, d2),
+# bs once. Every measurement (one continuous recording) holds 40 strides of peak plantar pressure
+# (kPa), gamma-distributed around the recording's mean (CV 8 %). On the log
+# scale the mean is the sum of: the insole and speed effects (ps 4 % lower,
+# bs 2 % lower, fast 10 % higher), a subject level (SD 0.15), a subject-by-
+# speed and a subject-by-date offset (SD 0.03 each), the subject's own insole
+# response (subject:condition, SD 0.03; subject:condition:speed, SD 0.01), and
+# the measurement itself (SD 0.035), which is what a second recording of
+# the same insole on another day differs by.
+set.seed(2612)
+ins <- list()
+cond_eff <- c(ws = 0, ps = log(0.96), bs = log(0.98))
+for (s in sprintf("P%02d", 1:12)) {
+  u_s <- rnorm(1, 0, 0.15)
+  u_sp <- setNames(rnorm(2, 0, 0.03), c("slow", "fast"))
+  u_d <- setNames(rnorm(2, 0, 0.03), c("d1", "d2"))
+  u_c <- setNames(rnorm(3, 0, 0.03), names(cond_eff))
+  for (cn in names(cond_eff)) for (sp in c("slow", "fast")) {
+    u_cs <- rnorm(1, 0, 0.01)
+    for (dt in if (cn == "bs") "d1" else c("d1", "d2")) {
+      mu <- exp(log(180) + cond_eff[[cn]] + 0.1 * (sp == "fast") + u_s + u_sp[[sp]] +
+                u_d[[dt]] + u_c[[cn]] + u_cs + rnorm(1, 0, 0.035))
+      ins[[length(ins) + 1]] <- data.frame(
+        subject = s, condition = cn, speed = sp, date = dt,
+        measurement = paste(s, cn, sp, dt, sep = "_"), stride = 1:40,
+        pressure = round(rgamma(40, shape = 1 / 0.08^2, rate = 1 / 0.08^2 / mu), 2))
+    }
+  }
+}
+write.csv(do.call(rbind, ins), "demos/data/insoles.csv", row.names = FALSE)
+cat("Exported insoles.csv\n")
 
 cat("\nDone. All datasets written to demos/data/\n")

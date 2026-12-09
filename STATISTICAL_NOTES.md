@@ -30,6 +30,7 @@
   - [Overdispersed counts: negative binomial](#overdispersed-counts-negative-binomial)
   - [Successes out of n: `binomial_n` and beta-binomial (Demo 23)](#successes-out-of-n-binomial_n-and-beta-binomial-demo-23)
   - [Ordered categories: the ordinal model (Demo 24)](#ordered-categories-the-ordinal-model-demo-24)
+  - [Random effects: variance components, tests and per-group estimates (Demo 26)](#random-effects-variance-components-tests-and-per-group-estimates)
   - [Model structure, and why kbstatpy will not pick one for you](#model-structure-and-why-kbstatpy-will-not-pick-one-for-you)
     - [Describing the structure instead of listing the terms](#describing-the-structure-instead-of-listing-the-terms)
   - [Contrast coding: effects coding (`contr.sum`)](#contrast-coding-effects-coding-contrsum)
@@ -180,25 +181,25 @@ Note that the confounder and mediator cases produce the *same* signature — hig
 
 ### Repeated-measures correlation
 
-**The problem.** In a typical biomechanics study a dozen participants walk in several conditions, each trial a continuous measurement of many gait cycles. Correlating two variables over all rows treats every cycle as a new, independent person. Two things go wrong. The df are the number of rows, in the thousands, when the independent information is closer to the number of participants, so p is far too small. And the r mixes two different associations: how people differ from each other (between) and how a person's own measurements move together (within). These can have different sizes and opposite signs; pooled, they can cancel or reverse (Simpson's paradox). Averaging to one value per person and condition and then correlating change scores across people as if they were independent repeats the first error one level up. This is the correlation analogue of [pseudo-replication](#several-trials-per-condition-pseudo-replication).
+**The problem.** In a typical biomechanics study a dozen participants walk in several conditions, each measurement (one continuous recording of a participant in one condition) holding many gait cycles. Correlating two variables over all rows treats every cycle as a new, independent person. Two things go wrong. The df are the number of rows, in the thousands, when the independent information is closer to the number of participants, so p is far too small. And the r mixes two different associations: how people differ from each other (between) and how a person's own measurements move together (within). These can have different sizes and opposite signs; pooled, they can cancel or reverse (Simpson's paradox). Averaging to one value per person and condition and then correlating change scores across people as if they were independent repeats the first error one level up. This is the correlation analogue of [pseudo-replication](#several-trials-per-condition-pseudo-replication).
 
 **The method.** With `options.id` set, kbstatpy computes the repeated-measures correlation, rmcorr (Bakdash & Marusich 2017; Bland & Altman 1995): both variables are residualised on one intercept per person, and r is the Pearson correlation of the residuals. It is the partial correlation of x and y given person, the same as the type-III test of x in `lm(y ~ person + x)`, with df = N − k − 1 (N observations, k persons), minus one per control column. The 95 % CI is Fisher's z with standard error 1/√(df − 1). r, df, p and the CI agree with R's `rmcorr` package to machine precision on its reference datasets (`tests/test_rmcorr.py`). If every id has one row there is nothing within persons, and plain Pearson is used.
 
 **Between and within.** `r_between` is the Pearson r of the person means (n = number of persons, df = n − 2), reported with its own p. It answers a different question: do people who are high on x tend to be high on y? The within r answers: when a person is higher on x than usual, are they higher on y than usual? Neither is "the" correlation. In Demo 25 knee flexion and the knee contact force correlate at r = 0.84 within participants and −0.92 between them; pooled over all cycles they give r = −0.11, "significant" on 1438 df, which describes nothing.
 
-**Levels.** A nested id, `'subject/trial'` (the same syntax as for models; `'subject/orthosis:speed'` nests condition cells), gives one r per level, each with its own df:
+**Levels.** A nested id, `'subject/measurement'` (the same syntax as for models; `'subject/orthosis:speed'` nests condition cells), gives one r per level, each with its own df:
 
 | column | data | intercepts | df |
 |---|---|---|---|
 | `r_between` | subject means | none (grand mean) | subjects − 2 |
-| `r` (main) | trial means | one per subject | trials − subjects − 1 |
-| `r_within_trial` | rows (cycles) | one per trial | rows − trials − 1 |
+| `r` (main) | measurement means | one per subject | measurements − subjects − 1 |
+| `r_within_measurement` | rows (cycles) | one per measurement | rows − measurements − 1 |
 
-The main result is within subject on trial means: a trial is the unit that was manipulated, and its mean is a far better measurement than any single cycle. Within-trial covariation (cycle to cycle) is a different, mostly physiological question, and its p is **optimistic**: consecutive cycles are autocorrelated, so they carry less independent information than their number, and nothing in the df accounts for that. The summary says so. Each level gets its own correction family.
+A measurement here is one continuous recording of one subject in one combination of the experimental factors (subject × condition × speed), with several cycles in it; the inner column is named after the id's level (`r_within_<level>`). The word trial is kept for a repetition of the same condition on the same subject (trial 1, 2, 3 within a cell); with repeated recordings per condition, each trial is its own measurement. The main result is within subject on measurement means: a measurement is the unit that was manipulated, and its mean is far more precise than any single cycle. Within-measurement covariation (cycle to cycle) is a different, mostly physiological question, and its p is **optimistic**: consecutive cycles are autocorrelated, so they carry less independent information than their number, and nothing in the df accounts for that. The summary says so. Each level gets its own correction family.
 
 **What kbstatpy cannot see.** With a single-level id, rows that are repeated cycles of one condition look exactly like independent repeats of different conditions. kbstatpy then states the rows and persons used and suggests a nested id; if `options.x` is set and rows repeat within person × x cells, it warns and proposes `id = 'subject/<x>'`.
 
-**Controls.** `correlation_control` is partialled out at every level; a categorical control enters as dummies and costs one df per level beyond the first. A control that is constant within the cells of a level (for example a condition within a trial) costs nothing there, since the intercepts already absorb it.
+**Controls.** `correlation_control` is partialled out at every level; a categorical control enters as dummies and costs one df per level beyond the first. A control that is constant within the cells of a level (for example a condition within a measurement) costs nothing there, since the intercepts already absorb it.
 
 **The common-slope limitation.** rmcorr fits one slope for everyone, with person-specific intercepts: the parallel lines in the scatter plot. If the slope varies between persons, the r is an average of a kind and the df take no account of that variation, much as a random-intercept model without random slopes overstates the precision of a fixed effect. The mixed model `y ~ x + controls + (1 + x | id)` estimates the slope variance, and handles non-normal outcomes through `distribution`; the summary names it. Spearman's rho has no repeated-measures form here and is refused with `id`; the GLMM is the route for rank-like or skewed outcomes.
 
@@ -411,6 +412,48 @@ The ANOVA table uses **Type III sums of squares**. Each effect is tested conditi
 Type III + effects coding is a coherent, principled pair. MATLAB's `fitglme` uses the same combination.
 
 > **Caution:** when an interaction is significant, marginal main-effect estimates from `emmeans` average over the other factor. Main effects should be interpreted cautiously in that case — the interaction result is the primary finding.
+
+### Random effects: variance components, tests and per-group estimates
+
+A mixed model estimates more than its fixed effects. Each random term has a variance, and the question a study is often really about is one of those variances: do subjects respond differently to a treatment, or is what looks like an individual response just the difference between one recording and the next? kbstatpy reports the variances for every mixed model, tests them on request (`random_test`), and gives the per-group estimates behind them (`random_estimates`). Demo 26 goes through all three on a simulated insole study.
+
+#### Variance components
+
+`Summary.txt` (VARIANCE COMPONENTS) and `RandomEffects.csv` give each random term's variance and SD, read from `VarCorr`. For a normal model they are on the scale of y and the residual is σ². For a GLMM they are on the **link scale**: with a log link, a term with SD 0.05 moves the response of a group one SD above average by a factor exp(0.05) = 1.051, i.e. +5.1 % (`SD_percent` = 100 (exp(SD) − 1); one SD below is −4.9 %).
+
+A share of the variance needs a residual on the same scale. Where the family has one that does not depend on the mean, kbstatpy adds it (Nakagawa, Johnson & Schielzeth 2017): for the gamma with log link, the variance of log y around its mean, trigamma(1/σ²), with σ glmmTMB's coefficient of variation (their lognormal approximation log(1 + σ²) is close for small σ); for the binomial, the variance of the latent logistic (π²/3) or normal (1) the link implies. For Poisson, negative binomial, beta-binomial and Tweedie the link-scale residual varies with the mean, and with a dispersion model it varies by cell, so these models get the variances without shares or ICC.
+
+The ICC is given only where the random part is intercepts and its wording fits: nested raters or occasions, crossed raters. A term that crosses the subject with a fixed factor (`subject:condition`) describes individual responses, not a level of measurement, and kbstatpy gives the shares instead.
+
+#### Testing a random term: the boundary problem
+
+`random_test = 'subject:condition'` refits the model without that term and compares the two by likelihood ratio, LR = 2 (logL_full − logL_reduced). The question it answers: **does the grouping factor vary beyond what the other terms already explain?** For `subject:condition`, does each subject's condition effect differ from the population's by more than the recording-to-recording noise (`measurement`, one term per continuous recording) and the stride-to-stride residual would make it appear to?
+
+The reduced model is fitted on the same rows. lmer fits are compared by REML: the fixed part is the same in both models, so the REML likelihoods are comparable, and REML does not bias the variances down the way ML does (`lmerTest::ranova` does the same; `anova(m0, m1, refit = FALSE)` agrees). A model left with no random term is fitted by `lm`, whose REML likelihood is comparable. glmmTMB fits are ML, as they always are.
+
+The null hypothesis, variance = 0, lies on the boundary of the parameter space: a variance cannot be negative. The usual theory, LR ~ χ²(df), assumes the null is inside the space and does not hold. For one variance the LR is 0 in half of the samples under the null (the estimate would have been negative and stops at 0) and χ²₁ in the other half: a 50:50 mixture of χ²₀ and χ²₁ (Self & Liang 1987; Stram & Lee 1994). The correct p is half the naive one. `RandomTest.csv` reports both: `p_naive` from χ²(df), conservative, and `p` from the mixture.
+
+Several terms can be dropped together, `'subject:condition + subject:condition:speed'`, which asks whether subjects respond individually at all, whatever form the response takes. For k variances tested at 0 the null is the chi-bar-square mixture Σ C(k, j) 2⁻ᵏ χ²ⱼ, j = 0 … k: for k = 2, ¼ χ²₀ + ½ χ²₁ + ¼ χ²₂. That is exact when the k variances are estimated independently of each other and an approximation otherwise; the naive χ²(k) p is always conservative. A term with correlation parameters (a correlated random slope) has a more complicated null, mixing boundary and interior parameters; there kbstatpy reports the naive p only and leaves `p` empty.
+
+A significant term does not say how large the individual differences are. The variance does: `share` in the test table, and the SD in VARIANCE COMPONENTS, on the scale of the effect.
+
+#### Per-group estimates: BLUPs and shrinkage
+
+`random_estimates = 'subject:condition'` exports the conditional modes (for a normal model, the BLUPs) of that term: for each subject and condition the best prediction of its random effect given the data, with its conditional SD (`ranef(condVar = TRUE)`) and an interval of ± z SD.
+
+For a term that crosses the subject with fixed factors, kbstatpy also forms each subject's **own contrast**: the fixed contrast plus the difference of that subject's modes, e.g. ps − ws for subject P03 = (fixed ps − ws) + (mode P03:ps − mode P03:ws), plus the `subject:condition:speed` modes and so on wherever the term exists. Factors the contrast interacts with, in the fixed part or in a random term with the subject, become `by` levels (one contrast per speed); others are averaged as in the EMMs. Terms indexed by something else (`measurement`, `subject:date`) are treated as noise around the subject's response and left out. The SE is a prediction-error SE from the joint covariance of the fixed effects and the modes: for glmmTMB TMB's joint precision matrix (the cell values and SEs equal `predict(se.fit = TRUE)`), for lmer Henderson's mixed-model equations at the estimated variances. Both count the uncertainty of the fixed contrast as well as of the subject's deviation from it. Contrasts of each subject are drawn as a forest plot, with the fixed contrast dashed.
+
+Three things to keep in mind when reading them:
+
+- **They are shrunk.** A mode is the data's deviation pulled towards 0, the more strongly the less data the group has and the smaller the term's variance compared with the noise. Their spread is therefore smaller than the true spread of the responses; the variance of the term is the estimate of that spread, not the SD of the modes.
+- **An interval that excludes 0 is not a significance test for that subject.** The interval is a prediction interval under the model, which assumes the responses come from a normal distribution with the estimated variance. Counting subjects whose interval excludes 0 neither estimates the number of responders nor tests anything; with 12 subjects and a real variance, some will exclude 0 by chance and some real responders will not.
+- **They are only as good as the variance.** If the term's variance is estimated at 0, all its modes are 0, whatever the data say per subject. Whether subjects differ is the test of the variance; the modes describe them once that question is answered.
+
+#### Why per-subject significance counts on repeated cycles mislead
+
+A common analysis of gait or movement data takes each subject's recording in condition A and in condition B, each with dozens or hundreds of cycles, and runs a t-test per subject on the cycles. "10 of 12 subjects responded significantly." The test compares the difference between two recordings with the scatter of cycles **within** a recording. But two recordings differ by more than their cycles' scatter would suggest even without any treatment: the insole is put on again, the sensor sits a little differently, the subject walks a little differently that day. With 100 cycles per recording, the SE of a recording mean is a tenth of the cycle SD, and a recording-to-recording difference of that size is "significant". Demo 26 shows it directly: two recordings of the same insole, two weeks apart, differ "significantly" in about as many subjects as two different insoles do.
+
+The cycles are pseudo-replicates of the recording (see [Several trials per condition](#several-trials-per-condition-pseudo-replication)). The unit of replication for a subject's response is the recording, and a design that answers the question has repeated recordings per condition. The mixed model separates the levels: stride (residual), measurement (`measurement`, one continuous recording), subject-by-day (`subject:date`), and the individual response (`subject:condition`). The individual responses exist if their variance exceeds 0 beyond the recording noise, which is what `random_test` tests, and their size is that variance.
 
 ### Model structure, and why kbstatpy will not pick one for you
 

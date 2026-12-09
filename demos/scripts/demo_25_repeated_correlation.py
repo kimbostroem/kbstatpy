@@ -16,15 +16,18 @@ clearly negatively related (r = -0.51, df = 38, p < .001, the values R's rmcorr
 gives); between subjects there is nothing (r = 0.08, n = 8).
 
 Part 2 uses `gait.csv`, SIMULATED (see export_datasets.R): 12 participants,
-three orthoses x two speeds, so 6 trials each; a trial is one continuous
-measurement of 20 gait cycles. The id is nested, id = 'subject/trial', and the
-correlation is computed at three levels:
+three orthoses x two speeds, so 6 measurements each. A measurement is one
+continuous recording of one participant in one orthosis x speed combination,
+here 20 gait cycles. ("Trial" is kept for a repetition of the same condition
+on the same participant, of which this design has none.) The id is nested,
+id = 'subject/measurement', and the correlation is computed at three levels:
 
   r_between       subject means, n = 12, df = 10
-  r               trial means with one intercept per subject: the main result,
+  r               measurement means with one intercept per subject: the main result,
                   df = 72 - 12 - 1 = 59 (58 with speed partialled out)
-  r_within_trial  the cycles, with one intercept per trial, df = 1367; its p is
-                  optimistic, since consecutive cycles are autocorrelated
+  r_within_measurement
+                  the cycles, with one intercept per measurement, df = 1367; its
+                  p is optimistic, since consecutive cycles are autocorrelated
 
 What to look at:
 
@@ -43,7 +46,7 @@ What to look at:
   4. p_adj is Holm-corrected across the pairs (the default), per level.
   5. The scatter plot gives each participant a colour, and the parallel lines
      are the rmcorr model: one slope, one intercept per participant.
-  6. CorrelationSummary.txt says which rows, participants and trials were used,
+  6. CorrelationSummary.txt says which rows, participants and measurements were used,
      what each column is, and which mixed model to fit instead if individual
      slopes or a non-normal outcome are of interest.
 
@@ -63,7 +66,7 @@ options.correlation = 'pH, PaCO2'
 options.id          = 'Subject'          # rows are repeated measurements of a subject
 Kbstat(options).run_save()
 
-# --- Part 2: gait, cycles nested in trials nested in participants -------------
+# --- Part 2: gait, cycles in measurements in participants ---------------------
 def gait(**kw):
     o = KbstatOptions()
     o.in_file     = os.path.join(o.demo_dir, 'data/gait.csv')
@@ -75,9 +78,9 @@ def gait(**kw):
 # What not to do: every cycle treated as an independent person.
 Kbstat(gait(out_dir='results/demo_25_repeated_correlation/gait_naive')).run_save()
 
-# Participants, trials and cycles; only the contact forces against the rest;
+# Participants, measurements and cycles; only the contact forces against the rest;
 # speed partialled out of every correlation.
 Kbstat(gait(out_dir='results/demo_25_repeated_correlation/gait',
-            id='subject/trial',
+            id='subject/measurement',
             correlation_target='KCF, HCF',
             correlation_control='speed')).run_save()

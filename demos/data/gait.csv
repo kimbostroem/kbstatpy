@@ -1,4 +1,4 @@
-"subject","orthosis","speed","trial","cycle","stride_length","knee_flexion","KCF","HCF"
+"subject","orthosis","speed","measurement","cycle","stride_length","knee_flexion","KCF","HCF"
 "P01","none","slow",1,1,1.151,55.44,2.381,3.156
 "P01","none","slow",1,2,1.165,56.43,2.487,3.01
 "P01","none","slow",1,3,1.2,56.09,2.506,3.028

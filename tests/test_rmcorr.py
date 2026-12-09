@@ -2,8 +2,8 @@
 """Repeated-measures correlation: agreement with R's rmcorr, df per level, warnings.
 
 The guarded failure mode: up to 1.x, correlate() ignored options.id. Rows that
-were repeated measurements of a few people -- 12 participants, 6 trials each,
-~127 strides per trial -- were correlated as if every row were an independent
+were repeated measurements of a few people -- 12 participants, 6 measurements each,
+~127 strides per measurement -- were correlated as if every row were an independent
 person, with df = N - 2 in the thousands. The r then mixes between-person
 differences with within-person covariation (they can have opposite signs), and
 the p-value is wildly optimistic. Nothing flagged it: the numbers look like any
@@ -16,13 +16,13 @@ correlation (Bakdash & Marusich 2017). What is checked here:
 * r, df, p and the 95 % CI agree with R's rmcorr package (0.7.0) on its own
   reference datasets. The reference values are stored below, so the test does
   not need rmcorr installed; when it is, they are recomputed live too.
-* a nested id ('subject/trial') gives each level its own df: between subjects
-  n - 2 on subject means, within subject trials - subjects - 1 on trial means,
-  within trial rows - trials - 1 on the rows; a categorical control costs one
+* a nested id ('subject/measurement') gives each level its own df: between subjects
+  n - 2 on subject means, within subject measurements - subjects - 1 on measurement means,
+  within measurement rows - measurements - 1 on the rows; a categorical control costs one
   df per level beyond the first.
 * the main within-subject r equals an independent dummy-regression rmcorr on
-  the trial means (the construction R's rmcorr uses).
-* the summary carries the warnings: the within-trial p is optimistic, a
+  the measurement means (the construction R's rmcorr uses).
+* the summary carries the warnings: the within-measurement p is optimistic, a
   single-level id on repeated cells (detected through options.x) warns and
   suggests nesting, a large family suggests correlation_target.
 * one row per id falls back to plain Pearson; Spearman with id is refused.
@@ -85,7 +85,7 @@ def correlate(data, **opts):
 
 
 def nested_data(S=8, T=4, C=15, seed=3):
-    """S subjects x T trials x C cycles; trial = condition (T levels)."""
+    """S subjects x T measurements x C cycles; measurement = condition (T levels)."""
     rng = np.random.default_rng(seed)
     rows = []
     for s in range(S):
@@ -94,7 +94,7 @@ def nested_data(S=8, T=4, C=15, seed=3):
             u = rng.normal()
             for c in range(C):
                 e = rng.normal()
-                rows.append(dict(subject=f's{s}', trial=t, side=('L', 'R', 'B')[t % 3],
+                rows.append(dict(subject=f's{s}', measurement=t, side=('L', 'R', 'B')[t % 3],
                                  x=a + u + e, y=-a + 0.6 * u + 0.4 * e + rng.normal(),
                                  w=rng.normal() + 0.5 * u))
     return pd.DataFrame(rows)
@@ -159,44 +159,44 @@ def test_live_against_r_rmcorr_if_installed():
 def test_nested_levels_have_their_own_df():
     S, T, C = 8, 4, 15
     d = nested_data(S, T, C)
-    res, _ = correlate(d, correlation='x, y', id='subject/trial')
+    res, _ = correlate(d, correlation='x, y', id='subject/measurement')
     row = res.correlation_table.iloc[0]
     assert int(row['df_between']) == S - 2, row['df_between']
     assert int(row['n_between']) == S
     assert int(row['df']) == S * T - S - 1, row['df']
     assert int(row['n']) == S * T
-    assert int(row['df_within_trial']) == S * T * C - S * T - 1, row['df_within_trial']
-    assert int(row['n_within_trial']) == S * T * C
+    assert int(row['df_within_measurement']) == S * T * C - S * T - 1, row['df_within_measurement']
+    assert int(row['n_within_measurement']) == S * T * C
 
 
-def test_main_level_is_rmcorr_on_trial_means():
+def test_main_level_is_rmcorr_on_measurement_means():
     d = nested_data()
-    res, _ = correlate(d, correlation='x, y', id='subject/trial')
-    means = d.groupby(['subject', 'trial'], as_index=False)[['x', 'y']].mean()
+    res, _ = correlate(d, correlation='x, y', id='subject/measurement')
+    means = d.groupby(['subject', 'measurement'], as_index=False)[['x', 'y']].mean()
     r, df = rmcorr_by_dummies(means, 'subject', 'x', 'y')
     row = res.correlation_table.iloc[0]
     assert abs(row['r'] - r) < 1e-4 and int(row['df']) == df, (row['r'], r)
     sm = d.groupby('subject')[['x', 'y']].mean()
     assert abs(row['r_between'] - np.corrcoef(sm.x, sm.y)[0, 1]) < 1e-4
-    rt, dft = rmcorr_by_dummies(d.assign(cell=d.subject + '_' + d.trial.astype(str)),
+    rt, dft = rmcorr_by_dummies(d.assign(cell=d.subject + '_' + d.measurement.astype(str)),
                                 'cell', 'x', 'y')
-    assert abs(row['r_within_trial'] - rt) < 1e-4 and int(row['df_within_trial']) == dft
+    assert abs(row['r_within_measurement'] - rt) < 1e-4 and int(row['df_within_measurement']) == dft
 
 
 def test_categorical_control_costs_one_df_per_extra_level():
     S, T, C = 8, 4, 15
     d = nested_data(S, T, C)
-    res, _ = correlate(d, correlation='x, y', id='subject/trial',
+    res, _ = correlate(d, correlation='x, y', id='subject/measurement',
                        correlation_control='side')
     row = res.correlation_table.iloc[0]
     # side has 3 levels -> 2 dummy columns. They vary within subject, so the
     # main level pays 2 df. Every subject has the same mix of sides, so the
     # subject means of the dummies are constant and the between level pays
-    # nothing; within a trial side is constant and costs nothing either.
+    # nothing; within a measurement side is constant and costs nothing either.
     assert int(row['df']) == S * T - S - 1 - 2, row['df']
     assert int(row['df_between']) == S - 2, row['df_between']
-    assert int(row['df_within_trial']) == S * T * C - S * T - 1, row['df_within_trial']
-    means = d.groupby(['subject', 'trial', 'side'], as_index=False)[['x', 'y']].mean()
+    assert int(row['df_within_measurement']) == S * T * C - S * T - 1, row['df_within_measurement']
+    means = d.groupby(['subject', 'measurement', 'side'], as_index=False)[['x', 'y']].mean()
     D = pd.get_dummies(means.side, drop_first=True, dtype=float)
     S_ = pd.get_dummies(means.subject, dtype=float)
     Z = np.column_stack([S_, D])
@@ -207,18 +207,18 @@ def test_categorical_control_costs_one_df_per_extra_level():
 
 # --- the summary's warnings ----------------------------------------------------
 
-def test_within_trial_level_is_flagged_optimistic():
-    res, _ = correlate(nested_data(), correlation='x, y', id='subject/trial')
-    assert 'within-trial level is optimistic' in res.summary, res.summary
+def test_within_measurement_level_is_flagged_optimistic():
+    res, _ = correlate(nested_data(), correlation='x, y', id='subject/measurement')
+    assert 'within-measurement level is optimistic' in res.summary, res.summary
     assert 'autocorrelated' in res.summary
     assert '(1 + x | subject)' in res.summary
 
 
 def test_single_level_id_with_repeated_cells_warns():
     d = nested_data()
-    res, w = correlate(d, correlation='x, y', id='subject', x='trial')
-    assert any('Rows repeat within subject x trial' in m for m in w), w
-    assert "id = 'subject/trial'" in res.summary, res.summary
+    res, w = correlate(d, correlation='x, y', id='subject', x='measurement')
+    assert any('Rows repeat within subject x measurement' in m for m in w), w
+    assert "id = 'subject/measurement'" in res.summary, res.summary
 
 
 def test_single_level_id_without_x_states_rows_and_suggests_nesting():
@@ -271,9 +271,9 @@ def test_spearman_with_id_is_refused():
 
 def test_partial_is_off_with_id_and_on_without():
     d = nested_data()
-    res, _ = correlate(d, correlation='x, y, w', id='subject/trial')
+    res, _ = correlate(d, correlation='x, y, w', id='subject/measurement')
     assert res.partial_table is None
-    res, _ = correlate(d, correlation='x, y, w', id='subject/trial',
+    res, _ = correlate(d, correlation='x, y, w', id='subject/measurement',
                        correlation_partial=True)
     assert res.partial_table is not None
     res, _ = correlate(d, correlation='x, y, w')
