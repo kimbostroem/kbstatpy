@@ -192,6 +192,7 @@ class ModelResult:
     random_effects: object = None   # variance per random term (DataFrame), or None
     random_test: object = None      # likelihood-ratio tests of random terms, or None
     random_estimates: object = None  # {term: {'modes', 'contrasts', 'fig'}}, or None
+    replication: object = None      # {'table', 'tests', 'fig'} (options.replication), or None
     profile_across: object = None   # level-wise profile result dict, or None
     trend: object = None            # {ordered variable: trend result dict}, or None
     fig_profile_across: object = None  # profile plot figure, or None
@@ -303,6 +304,7 @@ class Kbstat(CurveMixin):
         self.random_effects_table = None      # variance per random term (set after the fit)
         self.random_test_table = None         # LRT of random terms (options.random_test)
         self.random_estimates = None          # {term: {'modes', 'contrasts', 'fig'}} (options.random_estimates)
+        self.replication = None               # {'table', 'tests', 'fig'} (options.replication)
         self.intercept_test: dict = None      # test of the mean, intercept-only models (set in anova)
         self.output: Output = None            # populated by run(); read or pass to save()
 
@@ -1582,6 +1584,7 @@ class Kbstat(CurveMixin):
         'curve': 'not available for ordinal models',
         'random_test': 'not available for ordinal models yet',
         'random_estimates': 'not available for ordinal models yet',
+        'replication': 'not available for ordinal models yet',
     }
 
     def _check_ordinal_options(self):
@@ -1900,6 +1903,7 @@ class Kbstat(CurveMixin):
                 random_effects=getattr(worker, 'random_effects_table', None),
                 random_test=getattr(worker, 'random_test_table', None),
                 random_estimates=getattr(worker, 'random_estimates', None),
+                replication=getattr(worker, 'replication', None),
                 summary=worker._summary_text() if worker.model is not None else '',
                 data=worker._data_for_export(),
                 fig_data=worker.fig_data,
@@ -1998,6 +2002,7 @@ class Kbstat(CurveMixin):
                 random_effects=getattr(worker, 'random_effects_table', None),
                 random_test=getattr(worker, 'random_test_table', None),
                 random_estimates=getattr(worker, 'random_estimates', None),
+                replication=getattr(worker, 'replication', None),
                 summary=summary,
                 data=worker._data_for_export(),
                 fig_data=worker.fig_data,
@@ -2060,6 +2065,7 @@ class Kbstat(CurveMixin):
                 random_effects=getattr(self, 'random_effects_table', None),
                 random_test=getattr(self, 'random_test_table', None),
                 random_estimates=getattr(self, 'random_estimates', None),
+                replication=getattr(self, 'replication', None),
                 summary=self._summary_text(),
                 data=self._data_for_export(),
                 fig_data=self.fig_data,
@@ -2141,6 +2147,8 @@ class Kbstat(CurveMixin):
         if self.options.model_comparison:
             self.model_comparison_table = self._compare_model_structures()
         self._random_effects_outputs()
+        if self.options.replication:
+            self.replication = self._replication()
         if self.options.profile_across:
             self.profile_across()
         if self.options.ordered:
@@ -4823,6 +4831,11 @@ class Kbstat(CurveMixin):
                     self._write_table(est['contrasts'], d, f'RandomContrasts_{stem}')
                 if est.get('fig') is not None:
                     self._write_fig(est['fig'], d, f'RandomContrasts_{stem}', html=False, tight=True)
+            rep = getattr(res, 'replication', None)
+            if rep is not None:
+                self._write_table(None, d, 'Replication',
+                                  sheets=[('values', rep['table']), ('r', rep['tests'])])
+                self._write_fig(rep['fig'], d, 'Replication', html=False, tight=True)
             if res.data is not None:
                 res.data.to_csv(os.path.join(d, 'Data.csv'), index=False)
                 print(f'Saved Data.csv to {d}')
@@ -8459,6 +8472,7 @@ class Kbstat(CurveMixin):
         lines += self._variance_component_lines()
         lines += self._random_test_lines()
         lines += self._random_estimates_lines()
+        lines += self._replication_lines()
 
         # --- Model-structure comparison (opt-in) ---
         mc = getattr(self, 'model_comparison_table', None)
@@ -9193,6 +9207,126 @@ class Kbstat(CurveMixin):
                     entry['fig'] = fig
             out[g] = entry
         return out
+
+    def _replication(self):
+        """Each unit's contrast in one repeat against the same contrast in the
+        other (options.replication), with the Pearson r across units.
+
+        The contrast is formed within a repeat (a day), so whatever shifts a
+        unit's whole day (a subject:date effect) cancels from it, and the two
+        repeats' contrasts share no measurement: their noise is independent,
+        and any correlation between them is the stable part of the individual
+        response. The test is across units, so its n is the number of units;
+        it is a valid test of "do individual responses replicate", unlike a
+        per-unit test on strides. Computed from the data, not the model,
+        which it only asks for the scale (ratio under a log link).
+        """
+        o = self.options
+        rf = str(o.replication).strip()
+        data = self._fit_data()
+        y = o.y if isinstance(o.y, str) else ''
+        if rf not in data.columns:
+            raise ValueError(f"options.replication = {rf!r} is not a column of the data.")
+        ids = self._id_vars()
+        if not ids:
+            raise ValueError("options.replication needs options.id (or a random term in the "
+                             "formula): the units whose responses are compared across repeats.")
+        unit = ids[0]
+        covs = list(o.covariate or [])
+        factors = [f for f in (o.x or []) if f not in covs and f != rf and f in data.columns]
+        if not factors:
+            raise ValueError("options.replication needs a factor in x besides the repeat "
+                             f"factor {rf!r}: the conditions whose contrast is compared.")
+        F, by = factors[0], factors[1:]
+        reps = [l for l in self._levels_in_order(data, rf)]
+        if len(reps) != 2:
+            raise ValueError(f"options.replication: {rf!r} has {len(reps)} levels "
+                             f"({', '.join(map(str, reps))}); it needs exactly two, the two "
+                             "repeats of the same conditions.")
+        log_scale = (self._fitted_link() == 'log'
+                     or str(o.y_transform or '').strip().lower().startswith('log'))
+        # Measurement means: every row of a unit x condition x by x repeat cell.
+        cell = data.groupby([unit, F] + by + [rf], observed=True)[y].mean()
+        levF = self._levels_in_order(data, F)
+        rows = []
+        by_levels = (data[by].drop_duplicates().sort_values(by).itertuples(index=False)
+                     if by else [()])
+        for byv in list(by_levels):
+            byv = tuple(byv)
+            for i, a in enumerate(levF):
+                for b in levF[i + 1:]:
+                    for u in self._levels_in_order(data, unit):
+                        vals = []
+                        for r in reps:
+                            try:
+                                ma = cell[(u, a) + byv + (r,)]
+                                mb = cell[(u, b) + byv + (r,)]
+                            except KeyError:
+                                vals = None
+                                break
+                            vals.append(ma / mb if log_scale else ma - mb)
+                        if vals is None:
+                            continue
+                        rows.append({unit: u, 'factor': F, 'contrast': f'{a} - {b}' if not log_scale
+                                     else f'{a} / {b}',
+                                     'by': ', '.join(f'{v} = {x}' for v, x in zip(by, byv)),
+                                     f'{rf}={reps[0]}': vals[0], f'{rf}={reps[1]}': vals[1]})
+        if not rows:
+            raise ValueError(f"options.replication: no pair of levels of {F!r} was measured "
+                             f"in both levels of {rf!r} for any {unit}.")
+        table = pd.DataFrame(rows)
+        c1, c2 = f'{rf}={reps[0]}', f'{rf}={reps[1]}'
+        tests = []
+        for (f, c, b), d in table.groupby(['factor', 'contrast', 'by'], sort=False):
+            if len(d) < 3:
+                continue
+            x1 = np.log(d[c1]) if log_scale else d[c1]
+            x2 = np.log(d[c2]) if log_scale else d[c2]
+            if np.std(x1) == 0 or np.std(x2) == 0:
+                continue
+            r, p = stats.pearsonr(x1, x2)
+            tests.append({'factor': f, 'contrast': c, 'by': b, 'n': len(d), 'r': float(r),
+                          'p': float(p),
+                          'significance': _sig_stars(p, o.alpha, o.alpha_stars)})
+        tests = pd.DataFrame(tests, columns=['factor', 'contrast', 'by', 'n', 'r', 'p',
+                                             'significance'])
+        fig = _ranef.replication_figure(table, tests, unit, c1, c2, log_scale,
+                                        f"{self._disp(y)}: does each {unit}'s response "
+                                        f"replicate across {rf}?")
+        self._show_fig(fig)
+        self._replication_info = dict(unit=unit, factor=rf, reps=reps, log=log_scale)
+        return {'table': table, 'tests': tests, 'fig': fig}
+
+    def _levels_in_order(self, data, var):
+        col = data[var]
+        if isinstance(col.dtype, pd.CategoricalDtype):
+            return [l for l in col.cat.categories if (col == l).any()]
+        return list(dict.fromkeys(col.dropna()))
+
+    def _replication_lines(self) -> list:
+        rep = self.replication
+        if not rep:
+            return []
+        info = self._replication_info
+        t = rep['tests']
+        lines = ['REPLICATION OF INDIVIDUAL RESPONSES', '-----------------------------------']
+        lines += textwrap.wrap(
+            f"Each {info['unit']}'s contrast in {info['factor']} = {info['reps'][0]} against "
+            f"the same contrast in {info['factor']} = {info['reps'][1]} "
+            f"({'ratios, r on their logs' if info['log'] else 'differences'}).",
+            width=76, initial_indent='  ', subsequent_indent='  ')
+        lines.append(f"  {'contrast':<16} {'by':<18} {'n':>3} {'r':>7} {'p':>9}")
+        for r in t.itertuples():
+            lines.append(f'  {r.contrast:<16} {r.by:<18} {r.n:3d} {r.r:7.3f} {r.p:9.4g} '
+                         f'{r.significance}')
+        text = ('r is the Pearson correlation across units. If individual responses are real '
+                'and stable, a unit that responds strongly in the first repeat does so in the '
+                'second (r > 0); if they are measurement noise, r is near 0. The test is '
+                'across units, n = number of units, and its p is not corrected across the '
+                'panels. Pairs not measured in both repeats are left out.')
+        lines += textwrap.wrap(text, width=76, initial_indent='  ', subsequent_indent='  ')
+        lines.append('')
+        return lines
 
     def _random_test_lines(self) -> list:
         rt = self.random_test_table

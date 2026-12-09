@@ -367,6 +367,19 @@ class KbstatOptions:
     # RandomContrasts_<term>.csv/.png. '' (default) = off.
     random_estimates: object = ''
 
+    # Do individual responses replicate? Name the factor whose two levels are
+    # repeat measurements of the same conditions (e.g. 'date' with d1, d2: the
+    # same insoles recorded two weeks apart). For each unit (the first
+    # grouping factor of id) and each pair of levels of the first other
+    # factor in x, the contrast of the measurement means is formed separately
+    # in each repeat, and repeat 1 is plotted against repeat 2, one panel per
+    # pair and level of the remaining factors. Ratios under a log link (or a
+    # log y_transform), differences otherwise. Pearson r across units with
+    # its p and significance stars: real individual responses come back in
+    # the second repeat (r > 0); pure noise does not (r near 0). Only pairs
+    # measured in both repeats are used. Replication.csv/.png. '' = off.
+    replication: str = ''
+
     # The value the mean is tested against in an intercept-only model
     # (`y ~ 1`, `y ~ 1 + (1 | id)`: no x and no covariate), in the units of y.
     # Without a random effect this is the one-sample t-test. None (default)

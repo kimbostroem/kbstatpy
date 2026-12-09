@@ -87,6 +87,7 @@ options.id = 'subject'                      # random grouping factor, '' for no 
 # options.model_comparison = False          # AIC/BIC for additive vs two-way vs factorial
 # options.random_test      = 'subject:condition'  # LR test of a random term ('a + b' jointly, 'all')
 # options.random_estimates = 'subject:condition'  # per-subject modes and own contrasts, forest plot
+# options.replication      = 'date'         # does each subject's contrast replicate across two sessions?
 # options.test_value       = 175            # x = '': test the mean against this value (default 0)
 
 # ---------------------------------------------------------------------------

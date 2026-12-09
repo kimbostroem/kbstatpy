@@ -359,3 +359,44 @@ def forest_figure(ct, unit_cols, log_link, title):
     fig.suptitle(title, fontsize=10)
     fig.tight_layout()
     return fig
+
+
+def replication_figure(table, tests, unit, c1, c2, log_scale, title):
+    """Plot B: each unit's contrast in repeat 1 (x) against repeat 2 (y), one
+    panel per contrast and by-level, the identity line dotted, r with its
+    significance in the title."""
+    import matplotlib.pyplot as plt
+    panels = list(table.groupby(['factor', 'contrast', 'by'], sort=False))
+    n = len(panels)
+    ncol = min(n, 3)
+    nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(4.2 * ncol, 4.1 * nrow), squeeze=False)
+    null = 1.0 if log_scale else 0.0
+    for ax, ((f, c, by), d) in zip(axes.flat, panels):
+        x, y = d[c1].to_numpy(float), d[c2].to_numpy(float)
+        ax.scatter(x, y, s=22, color='C1', zorder=3)
+        for u, xi, yi in zip(d[unit], x, y):
+            ax.annotate(str(u), (xi, yi), fontsize=6, xytext=(3, 2), textcoords='offset points')
+        lo, hi = min(x.min(), y.min(), null), max(x.max(), y.max(), null)
+        pad = 0.06 * (hi - lo or 1)
+        lo, hi = lo - pad, hi + pad
+        ax.plot([lo, hi], [lo, hi], 'k:', lw=1)
+        ax.axhline(null, color='0.75', lw=0.8)
+        ax.axvline(null, color='0.75', lw=0.8)
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(lo, hi)
+        ax.set_aspect('equal', adjustable='box')
+        t = tests[(tests['factor'] == f) & (tests['contrast'] == c) & (tests['by'] == by)]
+        head = f'{c}' + (f', {by}' if by else '')
+        if len(t):
+            r = t.iloc[0]
+            head += f"\nr = {r['r']:.2f}, p = {r['p']:.3g} {r['significance']}"
+        ax.set_title(head, fontsize=9)
+        ax.set_xlabel(f'{c}, {c1.replace("=", " = ")}', fontsize=8)
+        ax.set_ylabel(f'{c}, {c2.replace("=", " = ")}', fontsize=8)
+        ax.tick_params(labelsize=7)
+    for ax in list(axes.flat)[n:]:
+        ax.set_visible(False)
+    fig.suptitle(title, fontsize=10)
+    fig.tight_layout()
+    return fig

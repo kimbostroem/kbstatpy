@@ -37,6 +37,11 @@ What to look at:
      interval, as a ratio. The spread is real (point 3), but the modes are
      shrunk towards the population line, and an interval excluding 1 is not a
      per-subject test: do not count them.
+  5. Replication.png (replication = 'date'): each subject's ws / ps ratio on
+     day 1 against day 2. Real individual responses come back two weeks
+     later: r = 0.60, p = 0.04 (*) at fast speed; r = 0.46, p = 0.13 (n.s.)
+     at slow speed, with 12 subjects. This is a valid test with stars, across
+     subjects, where the per-subject stride tests of part 1 were not.
 
 See STATISTICAL_NOTES.md, 'Random effects: variance components, tests and
 per-group estimates'.
@@ -91,4 +96,7 @@ options.random_test = ('subject:condition + subject:condition:speed, '
                        'subject:condition, subject:condition:speed, measurement')
 # Each subject's own insole contrasts, with a forest plot.
 options.random_estimates = 'subject:condition'
+# Does each subject's response come back two weeks later? The insole
+# contrast on day 1 against day 2 (ws and ps were recorded on both days).
+options.replication = 'date'
 Kbstat(options).run_save()

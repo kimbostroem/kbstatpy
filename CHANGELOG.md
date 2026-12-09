@@ -1,5 +1,15 @@
 # Changes
 
+## [2.2.0] - 2026-12-09
+
+### Features
+
+- `replication = 'date'` asks whether individual responses replicate: each subject's contrast in one session is plotted against the same contrast in the other, with the Pearson r across subjects, its p and significance stars. `Replication.png`, `Replication_values.csv`, `Replication_r.csv`; demo 26 shows it.
+
+### Changes
+
+- The stars here test whether responses come back in a second measurement, across subjects (n = subjects). They are the valid replacement for per-subject stars from tests on strides, which count measurement noise as responses.
+
 ## [2.1.0] - 2026-12-09
 
 ### Features
