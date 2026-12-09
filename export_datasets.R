@@ -144,4 +144,53 @@ wn$bottle <- as.integer(as.character(wn$bottle))
 write.csv(wn, "demos/data/wine.csv", row.names = FALSE)
 cat("Exported wine.csv\n")
 
+# --- Demo 25: repeated-measures correlation ---
+# bland1995 (rmcorr; Bland & Altman 1995): intramural pH and PaCO2, measured
+# 3 to 9 times in each of 8 subjects. The classic case where the correlation
+# within subjects (r = -0.51) and between them (r = 0.08) differ.
+library(rmcorr)
+write.csv(bland1995, "demos/data/bland1995.csv", row.names = FALSE)
+cat("Exported bland1995.csv\n")
+
+# gait (SIMULATED): 12 participants walk with three orthoses (none, soft,
+# rigid) at two speeds; each of the 6 trials is one continuous measurement of
+# 20 gait cycles. Knee flexion and the joint contact forces of knee (KCF) and
+# hip (HCF, in body weights) are built so that, within a participant, trials
+# with more knee flexion have higher forces, while between participants the
+# relation runs the other way; walking fast raises both. Cycle-to-cycle noise
+# is autocorrelated (AR(1), phi = 0.6), as consecutive strides are.
+set.seed(2026)
+ar1 <- function(n, sd, phi = 0.6) {
+  e <- numeric(n); e[1] <- rnorm(1, 0, sd)
+  for (i in 2:n) e[i] <- phi * e[i - 1] + rnorm(1, 0, sd * sqrt(1 - phi^2))
+  e
+}
+orth_eff <- c(none = 0, soft = -2, rigid = -6)
+g <- list()
+for (s in 1:12) {
+  style <- rnorm(1)
+  flex_s <- 55 + 5 * style
+  kcf_s <- 2.8 - 0.35 * style + rnorm(1, 0, 0.1)
+  hcf_s <- 3.4 - 0.25 * style + rnorm(1, 0, 0.1)
+  tr <- 0
+  for (o in names(orth_eff)) for (sp in c("slow", "fast")) {
+    tr <- tr + 1
+    fast <- sp == "fast"
+    flex_t <- flex_s + orth_eff[[o]] + 4 * fast + rnorm(1, 0, 1.5)
+    kcf_t <- kcf_s + 0.05 * (flex_t - flex_s) + 0.3 * fast + rnorm(1, 0, 0.08)
+    hcf_t <- hcf_s + 0.03 * (flex_t - flex_s) + 0.25 * fast + rnorm(1, 0, 0.1)
+    stride_t <- 1.15 + 0.25 * fast + 0.04 * style + rnorm(1, 0, 0.03)
+    flex <- flex_t + ar1(20, 2)
+    g[[length(g) + 1]] <- data.frame(
+      subject = sprintf("P%02d", s), orthosis = o, speed = sp, trial = tr,
+      cycle = 1:20,
+      stride_length = round(stride_t + ar1(20, 0.03), 3),
+      knee_flexion = round(flex, 2),
+      KCF = round(kcf_t + 0.01 * (flex - flex_t) + ar1(20, 0.12), 3),
+      HCF = round(hcf_t + 0.005 * (flex - flex_t) + ar1(20, 0.12), 3))
+  }
+}
+write.csv(do.call(rbind, g), "demos/data/gait.csv", row.names = FALSE)
+cat("Exported gait.csv\n")
+
 cat("\nDone. All datasets written to demos/data/\n")

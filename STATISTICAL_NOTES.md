@@ -10,6 +10,7 @@
   - [Two-way ANOVA (Demo 3)](#two-way-anova-demo-3)
   - [Repeated-measures ANOVA (Demo 4)](#repeated-measures-anova-demo-4)
   - [Pearson and partial correlation (Demo 5)](#pearson-and-partial-correlation-demo-5)
+  - [Repeated-measures correlation](#repeated-measures-correlation)
 - [Transcending classical tests](#transcending-classical-tests)
   - [Random slopes — subject-specific trajectories (Demo 6)](#random-slopes-subject-specific-trajectories-demo-6)
   - [Log-transform LMM vs. gamma GLMM (Demos 7 and 8)](#log-transform-lmm-vs-gamma-glmm-demos-7-and-8)
@@ -174,6 +175,34 @@ When three or more variables are correlated simultaneously, kbstatpy additionall
 Note that the confounder and mediator cases produce the *same* signature — high raw, near-zero partial — with opposite meanings: in one the association was never real, in the other it is real and has just been conditioned away. Nothing in the data distinguishes them; only subject knowledge does. Where the conditioning set is chosen indiscriminately (all remaining variables, as here), all three mechanisms may be operating at once, so partial correlations are best read as a statement about redundancy *within the variable set* rather than as evidence about mechanism. Covariates named in `options.correlation_control` are the clean case: they are chosen precisely because they are confounders, which is why the raw table is adjusted for them too.
 
 **Degrees of freedom.** A partial correlation's test uses the reduced degrees of freedom `df = n − 2 − g`, where g is the number of variables conditioned on (the other correlation variables plus any control variables). Testing a partial correlation against the naive `n − 2` would overstate its significance; kbstatpy uses the correct g-adjusted df.
+
+**Multiple testing.** k variables give k(k − 1)/2 pairs, each a test. Since 2.0.0 their p-values are Holm-corrected by default (`correlation_correction`: `'holm'`, `'fdr'`, `'none'`), and the stars and colours use the adjusted p. The family is the set of pairs reported, which is why `correlation_target` matters: correlating three variables of interest with twenty others is 60 + 3 tests, all pairs of the 23 is 253.
+
+### Repeated-measures correlation
+
+**The problem.** In a typical biomechanics study a dozen participants walk in several conditions, each trial a continuous measurement of many gait cycles. Correlating two variables over all rows treats every cycle as a new, independent person. Two things go wrong. The df are the number of rows, in the thousands, when the independent information is closer to the number of participants, so p is far too small. And the r mixes two different associations: how people differ from each other (between) and how a person's own measurements move together (within). These can have different sizes and opposite signs; pooled, they can cancel or reverse (Simpson's paradox). Averaging to one value per person and condition and then correlating change scores across people as if they were independent repeats the first error one level up. This is the correlation analogue of [pseudo-replication](#several-trials-per-condition-pseudo-replication).
+
+**The method.** With `options.id` set, kbstatpy computes the repeated-measures correlation, rmcorr (Bakdash & Marusich 2017; Bland & Altman 1995): both variables are residualised on one intercept per person, and r is the Pearson correlation of the residuals. It is the partial correlation of x and y given person, the same as the type-III test of x in `lm(y ~ person + x)`, with df = N − k − 1 (N observations, k persons), minus one per control column. The 95 % CI is Fisher's z with standard error 1/√(df − 1). r, df, p and the CI agree with R's `rmcorr` package to machine precision on its reference datasets (`tests/test_rmcorr.py`). If every id has one row there is nothing within persons, and plain Pearson is used.
+
+**Between and within.** `r_between` is the Pearson r of the person means (n = number of persons, df = n − 2), reported with its own p. It answers a different question: do people who are high on x tend to be high on y? The within r answers: when a person is higher on x than usual, are they higher on y than usual? Neither is "the" correlation. In Demo 25 knee flexion and the knee contact force correlate at r = 0.84 within participants and −0.92 between them; pooled over all cycles they give r = −0.11, "significant" on 1438 df, which describes nothing.
+
+**Levels.** A nested id, `'subject/trial'` (the same syntax as for models; `'subject/orthosis:speed'` nests condition cells), gives one r per level, each with its own df:
+
+| column | data | intercepts | df |
+|---|---|---|---|
+| `r_between` | subject means | none (grand mean) | subjects − 2 |
+| `r` (main) | trial means | one per subject | trials − subjects − 1 |
+| `r_within_trial` | rows (cycles) | one per trial | rows − trials − 1 |
+
+The main result is within subject on trial means: a trial is the unit that was manipulated, and its mean is a far better measurement than any single cycle. Within-trial covariation (cycle to cycle) is a different, mostly physiological question, and its p is **optimistic**: consecutive cycles are autocorrelated, so they carry less independent information than their number, and nothing in the df accounts for that. The summary says so. Each level gets its own correction family.
+
+**What kbstatpy cannot see.** With a single-level id, rows that are repeated cycles of one condition look exactly like independent repeats of different conditions. kbstatpy then states the rows and persons used and suggests a nested id; if `options.x` is set and rows repeat within person × x cells, it warns and proposes `id = 'subject/<x>'`.
+
+**Controls.** `correlation_control` is partialled out at every level; a categorical control enters as dummies and costs one df per level beyond the first. A control that is constant within the cells of a level (for example a condition within a trial) costs nothing there, since the intercepts already absorb it.
+
+**The common-slope limitation.** rmcorr fits one slope for everyone, with person-specific intercepts: the parallel lines in the scatter plot. If the slope varies between persons, the r is an average of a kind and the df take no account of that variation, much as a random-intercept model without random slopes overstates the precision of a fixed effect. The mixed model `y ~ x + controls + (1 + x | id)` estimates the slope variance, and handles non-normal outcomes through `distribution`; the summary names it. Spearman's rho has no repeated-measures form here and is refused with `id`; the GLMM is the route for rank-like or skewed outcomes.
+
+**Partial correlations** of each pair on all other variables are off by default with `id` (`correlation_partial = True` turns them on). With many variables, conditioning every pair on all the rest leaves the residuals of nearly collinear sets and few df, which is rarely what is meant.
 
 ---
 

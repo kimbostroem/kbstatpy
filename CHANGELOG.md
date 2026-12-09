@@ -1,5 +1,22 @@
 # Changes
 
+## [2.0.0] - 2026-12-09
+
+### Features
+
+- With `options.id` set, `correlation` computes the repeated-measures correlation (rmcorr, Bakdash & Marusich 2017): within-person r, 95 % CI, df = N − persons − 1, p. Results agree with R's `rmcorr` package. The between-person r, on person means, is reported beside it.
+- A nested id (`'subject/trial'`) gives one r per level, each with its own df: between subjects, within subject on trial means (the main result), within trial on the cycles.
+- `correlation_target` correlates only the named variables with the others. `correlation_control` accepts categorical variables.
+- `correlation_correction` corrects the correlations' p across the reported pairs: `'holm'` (default), `'fdr'` or `'none'`. `Correlation.csv` gains `CI_low`, `CI_high`, `n`, `df` and `p_adj`.
+- `CorrelationSummary.txt` states the rows and persons used, the correction and its family size, and the caveats. In repeated-measures mode the scatter plot colours each person and draws the common slope.
+
+### Changes
+
+- **Behaviour change: `id` now changes correlations.** With `id` set and repeated rows per id, correlations are within-person r with far fewer df, not pooled Pearson r. Correlations published from earlier versions with `id` set treated repeated rows as independent: their p-values were too small, and their r mixed between- and within-person association. Rerun them.
+- **Behaviour change: Holm is the default correction.** Stars and colours now use the Holm-adjusted p, so fewer pairs come out significant. `correlation_correction = 'none'` restores the old reading.
+- With `id`, partial correlations are off by default (`correlation_partial = True` turns them on), and Spearman is refused in favour of the mixed model. Without `id` both are unchanged.
+- With `correlation_control`, each pair now uses its own complete rows rather than the rows complete in every variable.
+
 ## [1.64.0] - 2026-12-07
 
 ### Features

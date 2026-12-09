@@ -132,7 +132,7 @@ kb.save()
 kb.download_link()
 ```
 
-All list-valued options (`x`, `covariate`, `slope`, `interaction`, `y_units`, `x_units`, `correlation`, `correlation_control`) accept either a Python list or a comma-separated string — whichever is more convenient — and all default to `''`, with the exception of `interaction`, whose default is the structure keyword `'auto'`.
+All list-valued options (`x`, `covariate`, `slope`, `interaction`, `y_units`, `x_units`, `correlation`, `correlation_control`, `correlation_target`) accept either a Python list or a comma-separated string — whichever is more convenient — and all default to `''`, with the exception of `interaction`, whose default is the structure keyword `'auto'`.
 
 To start from something fuller, copy [`analysis_template.py`](analysis_template.py) from the repository root: the five required options are filled in and the rest are commented out, each showing the value kbstatpy would use anyway and a one-line note on what it does.
 
@@ -238,14 +238,14 @@ With neither given, the dependent variable is taken from the formula. The cost o
 <details>
 <summary><b>Values are case-insensitive, and a wrong one raises</b></summary>
 
-The options that take a fixed set of values (`distribution`, `plot_style`, `figure_display`, `x_label`, `y_label`, `correlation_method`, `posthoc_method`, `posthoc_family`, `effect_labels`, `y_correction`, `split_correction`, `y_scale`, `data_outliers`, `slope_correlated`) accept any capitalisation and reject anything outside their set, rather than falling back silently. `posthoc_correction` is the exception: its value goes to R, where method names such as `BH` and `BY` are case-sensitive.
+The options that take a fixed set of values (`distribution`, `plot_style`, `figure_display`, `x_label`, `y_label`, `correlation_method`, `correlation_correction`, `posthoc_method`, `posthoc_family`, `effect_labels`, `y_correction`, `split_correction`, `y_scale`, `data_outliers`, `slope_correlated`) accept any capitalisation and reject anything outside their set, rather than falling back silently. `posthoc_correction` is the exception: its value goes to R, where method names such as `BH` and `BY` are case-sensitive.
 
 </details>
 
 <details>
 <summary><b>Switching an option off</b></summary>
 
-Which of `''` and `'none'` turns something off depends on what the option names, and the two are not interchangeable. Options that name *things* — variables, factors, expressions (`x`, `covariate`, `slope`, `interaction`, `correlation`, `correlation_control`, `profile_across`, `dispersion`, `constraints`, `split`) — are switched off by leaving them **empty**; `'none'` there is read as a name, so `correlation = 'none'` looks for a column called `none` and fails. Options that name a *mode or method* (`posthoc_correction`, `y_correction`, `split_correction`, `data_outliers`, `x_label`, `y_label`) take **`'none'`** as one of their listed choices, and `''` falls back to the default rather than to "off". On/off flags (`show_group_size`, `show_emm_lines`, `remove_outliers_*`) also accept `'none'` for off, alongside `False`. Two deliberate exceptions: `posthoc_compare` accepts either spelling, and for `title` the two differ — `''` shows the plain variable name, `'none'` removes the title entirely.
+Which of `''` and `'none'` turns something off depends on what the option names, and the two are not interchangeable. Options that name *things* — variables, factors, expressions (`x`, `covariate`, `slope`, `interaction`, `correlation`, `correlation_control`, `correlation_target`, `profile_across`, `dispersion`, `constraints`, `split`) — are switched off by leaving them **empty**; `'none'` there is read as a name, so `correlation = 'none'` looks for a column called `none` and fails. Options that name a *mode or method* (`posthoc_correction`, `y_correction`, `split_correction`, `correlation_correction`, `data_outliers`, `x_label`, `y_label`) take **`'none'`** as one of their listed choices, and `''` falls back to the default rather than to "off". On/off flags (`show_group_size`, `show_emm_lines`, `remove_outliers_*`) also accept `'none'` for off, alongside `False`. Two deliberate exceptions: `posthoc_compare` accepts either spelling, and for `title` the two differ — `''` shows the plain variable name, `'none'` removes the title entirely.
 
 </details>
 
@@ -267,7 +267,7 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `curve` | str | Curve analysis, SPM1D-style: the model is fitted at every point of a curve, each term gets an F curve and each pairwise comparison a t curve, tested against one threshold for the whole curve. `'Time'` names the column of curve points in long data; `'KA_0 : KA_100'` a range of wide columns, stacked into `Time` (`'Phase = (KA_0 : KA_100)'` names it). Normal models (LM, LMM) only. See [Curve analysis](#curve-analysis-spm1d) |
 | `rename` | str or dict | Display labels for variables and levels, e.g. `'cyl -> Cylinders; cyl: 4 -> 4 cyl, 6 -> 6 cyl'`. Variable renames affect labels and headers, level renames affect the data before fitting. A variable named twice (`'cyl: 4 -> four; cyl: 6 -> six'`) gets both |
 | `x_units` | list / str | Default `''` (no units). Unit label(s) for x-axis tick groups, matched to `x` by position. An empty entry, or `'1'`, means that factor has no unit, e.g. `', mg'` labels the second factor only |
-| `id` | str | Random grouping factor(s). Several, comma-separated, are crossed; lme4's `/` and `:` nest. Several trials per subject and condition: `'subject/session'`, or the condition effect is tested against the trial scatter. See [Crossed and nested grouping factors](STATISTICAL_NOTES.md#crossed-and-nested-grouping-factors) and [pseudo-replication](STATISTICAL_NOTES.md#several-trials-per-condition-pseudo-replication) |
+| `id` | str | Random grouping factor(s). Several, comma-separated, are crossed; lme4's `/` and `:` nest. Several trials per subject and condition: `'subject/session'`, or the condition effect is tested against the trial scatter. Also makes `correlation` a repeated-measures correlation, see [Correlation analysis](#correlation-analysis). See [Crossed and nested grouping factors](STATISTICAL_NOTES.md#crossed-and-nested-grouping-factors) and [pseudo-replication](STATISTICAL_NOTES.md#several-trials-per-condition-pseudo-replication) |
 | `nested` | str | Default `''`. A factor nested in the first grouping factor of `id`: `nested = 'session'` with `id = 'subject'` fits `(1 \| subject/session)`, the same as `id = 'subject/session'`, and is read back from either. For several trials per subject and condition, name the condition, not the trial number. With one row per subject and condition the fit stops with an explanation: the term would be the residual |
 | `slope` | list / str | Variables with random slopes, e.g. `'A, B'` → `(1 + A + B \| id)`. Needs several values per id and level of the slope variable; with one value per subject and condition the fit stops with a plain `UnidentifiableRandomEffects` error |
 | `slope_correlated` | bool or str | Default `'auto'`. Covariance structure for the slopes: `True` full, `False` diagonal, `'auto'` full with a diagonal fallback when it comes back singular |
@@ -276,8 +276,11 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `scale_covariates` | bool | Default `True`. Centre and scale the numeric covariates to z-scores before fitting. It changes no result — a covariate not in an interaction has its coefficient and its standard error divided by the same number, so every t, F and p is identical, and estimated marginal means are evaluated at the covariate means either way — but it conditions the optimisation, which matters where covariates span very different magnitudes. `Data.csv` keeps each covariate in its own units and adds the fitted values beside it as `<name>_scaled`, and `Summary.txt` names what was scaled. Categorical and constant covariates are left alone |
 | `y_transform` | str or list | Transform with `y` as placeholder, e.g. `'log(y)'`, `'sqrt(y)'`, `'y**0.4'`. `^` is accepted for exponentiation. EMMs and CIs are back-transformed, data plots stay in original units. A list gives one per `y` (`''` = none) |
 | `correlation` | list / str | Numeric variables for pairwise correlation, see [Correlation analysis](#correlation-analysis). Also spelled `correlate` |
-| `correlation_method` | str | Default `'pearson'`. Or `'spearman'`, rank-based and robust to outliers. Applies to the raw and partial tables |
-| `correlation_control` | list / str | Variable(s) partialled out of every correlation. They are not shown in the matrix |
+| `correlation_method` | str | Default `'pearson'`. Or `'spearman'`, rank-based and robust to outliers. Applies to the raw and partial tables. Not available with `id` (repeated-measures correlation is Pearson's) |
+| `correlation_control` | list / str | Variable(s) partialled out of every correlation, numeric or categorical (as dummies). They are not shown in the matrix |
+| `correlation_target` | list / str | Default `''` (all pairs). Correlate only these variables with the others: fewer tests, so more power after the correction. Not tied to `y` or `x` |
+| `correlation_correction` | str | Default `'holm'`. Correction of the correlations' p across the reported pairs: `'holm'`, `'fdr'` (Benjamini-Hochberg) or `'none'`. With a nested `id`, one family per level. Stars and colours use `p_adj` |
+| `correlation_partial` | bool or str | Default `'auto'`: partial correlations (each pair on all other variables) without `id`, none with it. `True` / `False` force them |
 | `constraints` | str or list | Row filter applied before analysis, e.g. `'Year > 1950 & group != "control"'`. Columns are compared as in the file: numeric codes unquoted (`code != 2`), text quoted; a renamed level by its new name. A literal of the wrong kind stops the run. A list gives one filter per `y`, matched by position (see [Multi-y](#multi-y)). Also spelled `constraint` |
 | `distribution` | str or list | Default `'normal'`. Response distribution, see [Supported distributions](#supported-distributions). One per `y` for multi-y, matched by position, e.g. `'poisson, binomial, normal'` |
 | `link` | str or list | Link function, one per `y` for multi-y like `distribution`. `'auto'` (default) is identity for normal, logit for binomial, log for the rest. That is kbstatpy's choice, not R's canonical link, for gamma and inverse Gaussian (see [Supported distributions](#supported-distributions)) |
@@ -479,9 +482,30 @@ options.correlation = 'hp, wt'   # variables must be numeric
 This produces:
 - **`Correlation.png/.pdf`** — scatter plot grid (one panel per unique pair) with regression line and r/p annotation
 - **`CorrelationTable.png/.pdf`** — colour-coded lower-triangle table (red = positive, blue = negative; significant pairs coloured, non-significant shown as `n.s.`)
-- **`Correlation.csv`** — full pairwise table with r, p, significance stars, and Cohen's r label
+- **`Correlation.csv`** — full pairwise table: r with its 95 % CI, n, df, p, `p_adj`, significance stars (from `p_adj`) and Cohen's r label
+- **`CorrelationSummary.txt`** — what was computed: rows used, the correction and its family size, and the caveats below
 
-When three or more variables are correlated, partial correlations are also produced (residuals after regressing out all other variables):
+**Multiple testing.** p is corrected across the reported pairs, Holm by default (`correlation_correction = 'fdr'` or `'none'`). Ten variables are 45 pairs; above about 50 the summary suggests `correlation_target`, which correlates only the named variables with the others.
+
+**Repeated measures.** When `options.id` is set, the rows are taken as repeated measurements of the units it names, and the correlation becomes the **repeated-measures correlation** (rmcorr, Bakdash & Marusich 2017; the values agree with R's `rmcorr` package). Both variables are residualised on one intercept per person, so only within-person covariation counts, and df = N − persons − 1 rather than N − 2. Rows that are repeated measurements correlated as if they were independent people mix between- and within-person association and inflate significance; this is what `id` prevents. There is no separate switch: `id` is what says the rows repeat.
+
+```python
+options.correlation         = 'knee_flexion, stride_length, KCF, HCF'
+options.id                  = 'subject/trial'    # cycles in trials in subjects
+options.correlation_target  = 'KCF, HCF'         # only these against the rest
+options.correlation_control = 'speed'            # partialled out; categorical is fine
+```
+
+- `r` is the main result, the common within-person slope as a correlation. `r_between` (on person means, n = number of persons) is reported beside it with its own p: the two can differ in size and even in sign.
+- A **nested id** (`'subject/trial'`, the same syntax as for models) gives one r per level, each with its own df: between subjects on subject means; within subject on trial means with subject intercepts (`r`, the main result); within trial on the rows with trial intercepts (`r_within_trial`). A trial is one continuous measurement with several cycles. The within-trial p is optimistic, since consecutive cycles are autocorrelated, and the summary says so.
+- With a **single-level id** on rows that are repeated cycles of the same condition, kbstatpy cannot tell; the summary states the rows and persons used and suggests a nested id. If `options.x` is set and rows repeat within person × x cells, it warns.
+- If every id has one row, there is nothing within persons and plain Pearson is used.
+- Partial correlations are off in this mode (`correlation_partial = True` turns them on); Spearman is not available, and the error names the mixed model to fit instead.
+- The scatter plot gives each person a colour and draws the rmcorr model: parallel lines with the common slope. rmcorr assumes that one slope fits everyone; for individual slopes or a non-normal outcome fit the mixed model `y ~ x + controls + (1 + x | id)`, which the summary names.
+
+See [Repeated-measures correlation](STATISTICAL_NOTES.md#repeated-measures-correlation) and Demo 25.
+
+When three or more variables are correlated (and `id` is not set, or `correlation_partial = True`), partial correlations are also produced (residuals after regressing out all other variables):
 - **`PartialCorrelation.png/.pdf`** — scatter grid of residuals
 - **`PartialCorrelationTable.png/.pdf`** — colour-coded lower-triangle table for partial r
 - **`PartialCorrelation.csv`** — partial r, p, significance, and Cohen's r label
@@ -623,7 +647,8 @@ All files are written into a per-variable subdirectory of `out_dir` (named after
 | `<script>.py` / `analysis.py` | The code that created the options (`save_script`), in `out_dir` itself: the script under its own name, or the notebook cell as `analysis.py` with the run call appended, so the folder can be rerun |
 | `Correlation.pdf/.png` | Scatter plot grid for `options.correlation` variables |
 | `CorrelationTable.pdf/.png` | Colour-coded lower-triangle correlation table; `n.s.` on non-significant pairs |
-| `Correlation.csv` | Pairwise Pearson r, p, significance, and Cohen's r label |
+| `Correlation.csv` | Pairwise r with 95 % CI, n, df, p, `p_adj`, significance, Cohen's r label; with `id` also `r_between` and, for a nested id, `r_within_<level>`, each with n, df, p and `p_adj` |
+| `CorrelationSummary.txt` | What the correlation analysis computed: rows and persons used, the levels, the correction and its family size, caveats |
 | `PartialCorrelation.pdf/.png` | Scatter grid of residual-based partial correlations (3+ variables only) |
 | `PartialCorrelationTable.pdf/.png` | Colour-coded lower-triangle table for partial correlations |
 | `PartialCorrelation.csv` | Partial r, p, significance, and Cohen's r label |
@@ -681,6 +706,7 @@ python3 demos/scripts/demo_01_unpaired.py
 | `demo_22_model_comparison.py` | `toothgrowth.csv`, `npk.csv` | Comparing model structures with `model_comparison`: AIC/BIC of additive, all two-way and full factorial beside the fitted model, reported, never chosen; formulas matched by likelihood (`supp + supp:dose` = `supp * dose`, "same fit"), a partial interaction as its own row |
 | `demo_23_beta_binomial.py` | `cbpp.csv` | Successes out of n trials with `binomial_n`: new cases out of herd size, fitted as binomial and as beta-binomial; the binomial's Pearson dispersion points to the beta-binomial, which is better by 6 AIC and widens the too-narrow binomial intervals |
 | `demo_24_ordinal.py` | `wine.csv` | Ordered categories with `distribution = 'ordinal'`: bitterness ratings 1–5 of nine judges, temperature × skin contact; expected categories, odds ratios, category probabilities and the proportional-odds test, and the same data as text categories with `y_levels` |
+| `demo_25_repeated_correlation.py` | `bland1995.csv`, `gait.csv` (simulated) | Repeated-measures correlation with `id`: within-subject r = −0.51 against a between-subject r of 0.08 (as R's `rmcorr`); then gait cycles in trials in participants, `id = 'subject/trial'`, with `correlation_target` and `correlation_control = 'speed'`. Pooled naively, knee flexion and KCF give r = −0.11 on 1438 df; within participants r = 0.84, between them −0.92 |
 
 **Equivalence to classical tests** (demos 0–5) — see [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md):
 
@@ -770,6 +796,7 @@ results inline:
 | 22 · Comparing model structures (`model_comparison`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_22_model_comparison.ipynb) |
 | 23 · Successes out of n: binomial and beta-binomial (`binomial_n`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_23_beta_binomial.ipynb) |
 | 24 · Ordered categories (`distribution = 'ordinal'`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_24_ordinal.ipynb) |
+| 25 · Repeated-measures correlation (`id` in a correlation) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_25_repeated_correlation.ipynb) |
 
 ---
 

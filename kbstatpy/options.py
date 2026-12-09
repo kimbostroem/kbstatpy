@@ -13,7 +13,7 @@ class KbstatOptions:
     """Configuration for a kbstat analysis run.
 
     The list-valued options (x, slope, interaction, covariate, y_units, x_units,
-    correlation, correlation_control) all accept either a Python list or a
+    correlation, correlation_control, correlation_target) all accept either a Python list or a
     comma-separated string, and all default to '' rather than []. They used to be
     split between the two spellings for no reason anyone could name, which left
     the documented default depending on which one an option happened to carry.
@@ -136,6 +136,18 @@ class KbstatOptions:
     correlation: object = ''  # variables for pairwise correlation analysis (list or comma-separated)
     correlation_method: str = 'pearson'  # 'pearson' | 'spearman' — for the raw and partial correlations
     correlation_control: object = ''  # variable(s) to partial out of every correlation, e.g. 'Age' (list or comma-separated); adjusts both the raw and partial tables and is not shown in the matrix
+    # Correlate only these variables with the others, instead of every pair
+    # (list or comma-separated). '' (default) = all pairs. Not tied to y or x.
+    correlation_target: object = ''
+    # Correction of the correlations' p across the reported pairs (one family
+    # per level with a nested id): 'holm' (default) | 'fdr' (Benjamini-
+    # Hochberg) | 'none'. Significance stars and colours use the adjusted p.
+    correlation_correction: str = 'holm'
+    # Partial correlation of each pair on all the other correlated variables.
+    # 'auto' (default): on without options.id, off with it, where conditioning
+    # every pair on all the rest is rarely what is meant and nearly degenerate
+    # with many variables. True / False force it.
+    correlation_partial: object = 'auto'
     # optional transform expression using 'y' as placeholder, e.g. 'log(y)'; one
     # per y as a list, like constraints ('' = none). Plots stay in original units.
     y_transform: object = ''

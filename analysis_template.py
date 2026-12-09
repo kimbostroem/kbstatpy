@@ -133,6 +133,9 @@ options.id = 'subject'                      # random grouping factor, '' for no 
 # options.correlation         = 'a, b, c'   # pairwise correlations between numeric variables
 # options.correlation_method  = 'pearson'   # pearson | spearman
 # options.correlation_control = 'age'       # partial this out of every correlation
+# options.correlation_target  = 'a'         # only these against the others (default: all pairs)
+# options.correlation_correction = 'holm'   # holm | fdr | none, across the pairs
+#   With options.id set the correlation is within-person (rmcorr), e.g. id = 'subject/trial'
 # options.profile_across      = 'dose'      # profile across one ordered factor (>= 3 levels)
 # options.ordered             = 'dose'      # trend components (linear, quadratic, cubic) of ordered factors
 

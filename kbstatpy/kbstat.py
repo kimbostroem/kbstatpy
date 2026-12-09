@@ -216,6 +216,7 @@ class CorrelationResult:
     fig_table: object = None
     fig_partial_scatter: object = None
     fig_partial_table: object = None
+    summary: str = ''                  # what was computed and how to read it
 
     def __repr__(self):
         tables = [n for n in ('correlation_table', 'partial_table', 'vif_table')
@@ -819,7 +820,8 @@ class Kbstat(CurveMixin):
         # done inline in correlate(), never here, so it was the one list-valued
         # option that kept whatever spelling it was given. The inline handling
         # stays, since it also covers a direct correlate() call.
-        for attr in ('x', 'slope', 'covariate', 'correlation_control', 'ordered'):
+        for attr in ('x', 'slope', 'covariate', 'correlation_control',
+                     'correlation_target', 'ordered'):
             v = getattr(o, attr)
             if isinstance(v, str):
                 setattr(o, attr, self._split_csv(v))
@@ -966,6 +968,10 @@ class Kbstat(CurveMixin):
             setattr(o, _flag, _as_flag(getattr(o, _flag), _flag))
         o.slope_correlated = _as_flag(o.slope_correlated, 'slope_correlated',
                                       {'auto': 'auto'})
+        o.correlation_partial = _as_flag(o.correlation_partial, 'correlation_partial',
+                                         {'auto': 'auto'})
+        if o.correlation_correction in ('', None):
+            o.correlation_correction = 'holm'
         o.table_out = self._table_formats(o.table_out)
         # y_scale: normalize + validate ('linear' | 'log')
         ys = (o.y_scale or 'linear')
@@ -3928,148 +3934,246 @@ class Kbstat(CurveMixin):
         return fig
 
     def correlate(self):
-        """Compute pairwise raw and partial correlations, VIF, and scatter grids.
+        """Correlations of the variables in options.correlation, with plots.
 
-        Variables are taken from options.correlation (must be numeric); the
-        correlation method (options.correlation_method) is 'pearson' or 'spearman'.
-        options.correlation_control names variable(s) (e.g. 'Age') to partial out
-        of every correlation first: the raw table then holds adjusted correlations
-        and the partial table additionally controls for them; the control variables
-        are not shown in the matrix. VIF is computed for numeric variables in
-        options.x + options.covariate. Partial correlations are produced when
-        len(vars) >= 3. Spearman correlations (raw and partial) are computed on the
-        ranks. Partial/adjusted p-values use df = n - 2 - g (g conditioning vars).
+        Without options.id every pair gets a Pearson (or Spearman) r. With
+        options.id the rows are repeated measurements of the units it names,
+        and the correlation is the repeated-measures correlation (rmcorr,
+        Bakdash & Marusich 2017): both variables are residualised on one
+        intercept per unit, so only within-unit covariation counts, and the df
+        are N - k - 1 rather than N - 2. A nested id ('subject/trial') gives one
+        r per level: between subjects on subject means, within subject on
+        trial means (the main result), within trial on the rows. The
+        between-unit r is reported alongside. With one row per unit there is
+        nothing within units, and plain Pearson is used.
+
+        options.correlation_control is partialled out of every correlation
+        (categorical ones as dummies); options.correlation_target restricts the
+        pairs to those involving a target; options.correlation_correction
+        (Holm by default) corrects p across the pairs, per level;
+        options.correlation_partial adds the partial correlation of each pair
+        on all the other variables (default: on without id, off with it).
         """
         import itertools
-        from scipy.stats import pearsonr, spearmanr
-        from sklearn.linear_model import LinearRegression
+        from . import _rmcorr as rc
 
         if self.data is None:
             self._load_data()
+        o = self.options
 
-        vars_ = self.options.correlation
+        def _as_list(v):
+            return (self._split_csv(v) if isinstance(v, str)
+                    else [c for c in list(v or []) if c])
+        vars_ = _as_list(o.correlation)
         if not vars_:
             return
+        targets = _as_list(o.correlation_target)
+        vars_ = [t for t in targets if t not in vars_] + vars_
+        control = _as_list(o.correlation_control)
+        for c in vars_ + control:
+            if c not in self.data.columns:
+                kind = 'correlation_control' if c in control else 'correlation'
+                raise ValueError(f"{kind} variable {c!r} not found in the data")
+        both = [c for c in control if c in vars_]
+        if both:
+            raise ValueError(f"{both} is both correlated and partialled out "
+                             "(correlation_control); name it in one of the two.")
 
-        method = (self.options.correlation_method or 'pearson').lower()
+        method = (o.correlation_method or 'pearson').lower()
         if method not in ('pearson', 'spearman'):
             raise ValueError("correlation_method must be 'pearson' or 'spearman' "
-                             f"(got {self.options.correlation_method!r})")
-        corr_fn = pearsonr if method == 'pearson' else spearmanr
-        method_label = method.capitalize()
+                             f"(got {o.correlation_method!r})")
+        correction = (str(o.correlation_correction or 'holm').strip().lower()
+                      or 'holm')
+        if correction not in rc.CORRECTIONS:
+            raise ValueError("correlation_correction must be one of: holm, fdr, "
+                             f"none (got {o.correlation_correction!r})")
 
-        # Control variables partialled out of every correlation before it is
-        # computed (e.g. Age); adjusts both tables and stays out of the matrix.
-        raw_ctrl = self.options.correlation_control
-        control = (self._split_csv(raw_ctrl) if isinstance(raw_ctrl, str)
-                   else list(raw_ctrl or []))
-        control = [c for c in control if c]
-        for c in control:
-            if c not in self.data.columns:
-                raise ValueError(f"correlation_control variable {c!r} not found in the data")
-        adj_note = (f' (adjusted for {", ".join(self._disp(c) for c in control)})'
-                    if control else '')
+        # --- the id: which units the rows are repeated measurements of -------
+        depth, names, notes = self._corr_id_depths()
+        id_cols = depth[-1] if depth else []
+        base = self.data[list(dict.fromkeys(vars_ + control + id_cols))]
+        base = base.dropna(subset=id_cols) if id_cols else base
+        complete = base.dropna()
+        rm = bool(depth) and len(complete) > 0 and int(
+            complete.groupby(depth[0], observed=True).size().max()) > 1
+        if depth and not rm:
+            notes.append(
+                f"Every {names[0]} has one row, so there is no within-{names[0]} "
+                "covariation to correlate: plain Pearson correlations are reported.")
+        if rm and method == 'spearman':
+            raise ValueError(
+                "correlation_method = 'spearman' is not available with options.id: "
+                "the repeated-measures correlation is Pearson's. For a non-normal "
+                "or rank-like outcome fit the mixed model instead, e.g. y = "
+                f"'{vars_[0]}', covariate = '{vars_[-1]}', slope = '{vars_[-1]}', "
+                f"id = '{o.id}', with a distribution that suits the outcome.")
 
-        # Listwise-complete working frame (ranked for Spearman) for residualising.
-        _cols = list(dict.fromkeys(list(vars_) + control))
-        work = self.data[_cols].dropna().astype(float)
-        if method == 'spearman':
-            work = work.rank()
+        partial = o.correlation_partial
+        partial = (not rm) if partial == 'auto' else bool(partial)
+        partial = partial and len(vars_) >= 3
 
-        def _residualise(target, predictors):
-            if not predictors:
-                return work[target].to_numpy(dtype=float)
-            reg = LinearRegression().fit(work[predictors], work[target])
-            return work[target].to_numpy(dtype=float) - reg.predict(work[predictors])
+        if targets:
+            pairs = [(a, b) for a, b in itertools.combinations(vars_, 2)
+                     if a in targets or b in targets]
+        else:
+            pairs = list(itertools.combinations(vars_, 2))
 
-        # --- VIF: computed with the model (see _compute_vif), reused here for
-        # the scatter grid's diagonal so it is not calculated twice.
+        # --- the levels each pair is correlated at ---------------------------
+        # key '' is the main level, whose p is the one starred and plotted.
+        if rm:
+            levels = [dict(key='between', label=f'between {names[0]}s',
+                           agg=depth[0], grp=[])]
+            for i in range(len(depth)):
+                deepest = i + 1 == len(depth)
+                if deepest and i > 0 and int(complete.groupby(
+                        depth[i], observed=True).size().max()) <= 1:
+                    break          # one row per trial: the trial is the row
+                levels.append(dict(
+                    key='' if i == 0 else 'within_' + re.sub(r'\W+', '_', names[i]),
+                    label=f'within {names[i]}',
+                    agg=None if deepest else depth[i + 1], grp=depth[i]))
+        else:
+            levels = [dict(key='', label='', agg=None, grp=[])]
+        rank = method == 'spearman'
+        want_ci = method == 'pearson'
+
+        def _frame(cols_xy, extra_vars):
+            """Working frame: _x, _y, controls as _c*, conditioning vars as _o*."""
+            d = self.data[list(dict.fromkeys(cols_xy + extra_vars + control + id_cols))].dropna()
+            f = pd.DataFrame({c: d[c].to_numpy() for c in id_cols}, index=d.index)
+            for nm, c in zip(('_x', '_y'), cols_xy):
+                f[nm] = d[c].astype(float).rank() if rank else d[c].astype(float)
+            C = rc.control_matrix(d, control, rank_numeric=rank)
+            cc = []
+            for j in range(C.shape[1]):
+                f[f'_c{j}'] = C[:, j]
+                cc.append(f'_c{j}')
+            for j, v in enumerate(extra_vars):
+                f[f'_o{j}'] = d[v].astype(float).rank() if rank else d[v].astype(float)
+                cc.append(f'_o{j}')
+            return f, cc
+
+        def _at(f, cc, lv):
+            a = f if lv['agg'] is None else rc.aggregate(f, lv['agg'], ['_x', '_y'] + cc)
+            codes = rc.group_codes(a, lv['grp'])
+            res = rc.resid_corr(a['_x'], a['_y'], codes, a[cc].to_numpy() if cc else None,
+                                want_ci=want_ci)
+            k = int(codes.max()) + 1 if len(codes) else 0
+            # Plotted values: the residuals with each group's mean added back,
+            # so the points keep their place and the within-group slope is
+            # exactly the one r describes.
+            xg = a['_x'].to_numpy() - rc._demean(a['_x'].to_numpy(), codes, k)
+            yg = a['_y'].to_numpy() - rc._demean(a['_y'].to_numpy(), codes, k)
+            res['plot'] = (res['ex'] + xg, res['ey'] + yg, codes if lv['grp'] else None)
+            return res
+
+        def _table(extra_of):
+            rows, arrays = [], {}
+            for v1, v2 in pairs:
+                extra = extra_of(v1, v2)
+                f, cc = _frame([v1, v2], extra)
+                row = {'var_1': v1, 'var_2': v2}
+                for lv in levels:
+                    res = _at(f, cc, lv)
+                    s = f"_{lv['key']}" if lv['key'] else ''
+                    row['r' + s] = round(res['r'], 4) if np.isfinite(res['r']) else np.nan
+                    if not lv['key']:
+                        row['CI_low'] = round(res['CI_low'], 4) if np.isfinite(res['CI_low']) else np.nan
+                        row['CI_high'] = round(res['CI_high'], 4) if np.isfinite(res['CI_high']) else np.nan
+                        arrays[(v1, v2)] = res['plot']
+                    row['n' + s] = res['n']
+                    row['df' + s] = res['df']
+                    row['p' + s] = res['p']
+                rows.append(row)
+            t = pd.DataFrame(rows)
+            for lv in levels:
+                s = f"_{lv['key']}" if lv['key'] else ''
+                t['p' + s + '_adj'] = rc.p_adjust(t['p' + s], correction)
+                if not lv['key']:
+                    t['significance'] = [self._stars(p) for p in t['p_adj']]
+                    t['effectSize'] = [_r_label(r, o.effect_labels) for r in t['r']]
+            main = ['var_1', 'var_2', 'r', 'CI_low', 'CI_high', 'n', 'df', 'p', 'p_adj',
+                    'significance', 'effectSize']
+            if not want_ci:
+                main = [c for c in main if not c.startswith('CI_')]
+            rest = []
+            for lv in levels:
+                if lv['key']:
+                    s = '_' + lv['key']
+                    rest += ['r' + s, 'n' + s, 'df' + s, 'p' + s, 'p' + s + '_adj']
+            return t[main + rest], arrays
+
         vif_table = self.vif_table if self.vif_table is not None else self._compute_vif()
-        vif_map = ({r.variable: r.VIF for r in vif_table.itertuples()}
-                   if vif_table is not None else {})
         if vif_table is not None:
             for r in vif_table.sort_values('VIF', ascending=False).itertuples():
                 print(f'VIF  {r.variable:<24}: {r.VIF:.3f}  ({r.verdict})')
 
-        # --- Raw correlation table (adjusted for the control vars if given) ---
-        rows = []
-        for v1, v2 in itertools.combinations(vars_, 2):
-            if control:
-                r, p = _partial_corr_p(_residualise(v1, control),
-                                       _residualise(v2, control), len(control))
-            else:
-                xy = self.data[[v1, v2]].dropna()
-                r, p = corr_fn(xy[v1].astype(float), xy[v2].astype(float))
-            rows.append({
-                'var_1':        v1,
-                'var_2':        v2,
-                'r':            round(float(r), 4),
-                'p':            round(float(p), 4),
-                'significance': self._stars(p),
-                'effectSize':   _r_label(r, self.options.effect_labels),
-            })
-        self.correlation_table = pd.DataFrame(rows)
-        # For the scatter grid: adjusted residuals when controlling, else raw values.
-        raw_arrays = ({v: _residualise(v, control) for v in vars_} if control
-                      else {v: self.data[v].astype(float).values for v in vars_})
+        self.correlation_table, pair_arrays = _table(lambda a, b: [])
+        partial_table, partial_arrays = None, None
+        if partial:
+            partial_table, partial_arrays = _table(
+                lambda a, b: [v for v in vars_ if v not in (a, b)])
 
-        # --- Partial correlation table (controls for the other vars + controls) ---
-        partial_table = None
-        residuals = {}
-        pair_residuals = {}
-        if len(vars_) >= 3:
-            # For each PAIR, both members are residualised on the SAME conditioning
-            # set, namely the other variables plus the control vars, EXCLUDING both
-            # members of the pair. Conditioning-set size is therefore (k - 2) +
-            # #control, which is g_par below.
-            #
-            # Residualising each variable on all the others (i.e. leaving the
-            # partner in the predictor set) is a different quantity: it returns
-            # corr(resid_i | all others, resid_j | all others), which is identically
-            # MINUS the partial correlation, by the precision-matrix identity
-            # partial_r(i,j) = -P_ij / sqrt(P_ii * P_jj). Doing that inverted every
-            # sign in the partial table and in the partial scatter grid (bug fixed
-            # in 1.11.4); see test_partial_correlation_sign.py.
-            g_par = (len(vars_) - 2) + len(control)
-            part_rows = []
-            for v1, v2 in itertools.combinations(vars_, 2):
-                preds = [o for o in vars_ if o not in (v1, v2)] + control
-                e1, e2 = _residualise(v1, preds), _residualise(v2, preds)
-                pair_residuals[(v1, v2)] = (e1, e2)
-                r, p = _partial_corr_p(e1, e2, g_par)
-                part_rows.append({
-                    'var_1':        v1,
-                    'var_2':        v2,
-                    'r':            round(float(r), 4),
-                    'p':            round(float(p), 4),
-                    'significance': self._stars(p),
-                    'effectSize':   _r_label(r, self.options.effect_labels),
-                })
-            partial_table = pd.DataFrame(part_rows)
+        # --- repeated cells of a single-level id ------------------------------
+        if rm and len(depth) == 1:
+            xs = [c for c in _as_list(o.x) if c in complete.columns or c in self.data.columns]
+            if xs:
+                cells = self.data.loc[complete.index].groupby(
+                    depth[0] + xs, observed=True).size()
+                if int(cells.max()) > 1:
+                    msg = (f"Rows repeat within {names[0]} x {', '.join(xs)} cells "
+                           f"(up to {int(cells.max())} rows per cell): these look like "
+                           "repeated cycles of one condition. Correlated as they "
+                           f"are, the within-{names[0]} r mixes cycle-to-cycle "
+                           "scatter with differences between conditions, and its df "
+                           "count every cycle as independent. Nest the cells in the "
+                           f"id: id = '{names[0]}/{':'.join(xs)}', or name a trial "
+                           f"column: id = '{names[0]}/trial'.")
+                    warnings.warn(msg, stacklevel=2)
+                    notes.append('Warning: ' + msg)
 
-        # Build the figures for display; persistence is deferred to save().
-        n_pairs = len(self.correlation_table)
-        corr_title   = f'{method_label} Correlation{adj_note}'   if n_pairs == 1 else f'{method_label} Correlations{adj_note}'
-        pcorr_title  = f'{method_label} Partial Correlation{adj_note}'   if n_pairs == 1 else f'{method_label} Partial Correlations{adj_note}'
+        summary = self._corr_summary(
+            method, rm, levels, depth, names, notes, complete, control,
+            correction, len(pairs), partial, vars_, targets)
+        print(summary)
 
-        fig_scatter = self._plot_corr_scatter(
-            self.correlation_table, vars_, raw_arrays, corr_title)
+        # --- figures ----------------------------------------------------------
+        corr_word = 'Correlation' if len(pairs) == 1 else 'Correlations'
+        method_label = 'Repeated-measures' if rm else method.capitalize()
+        adj_note = (f' (adjusted for {", ".join(self._disp(c) for c in control)})'
+                    if control else '')
+        sub = []
+        if rm:
+            sub.append(f'within {names[0]}'
+                       + (f' on {names[1]} means' if len(depth) > 1 else '')
+                       + f', {complete[depth[0]].drop_duplicates().shape[0]} {names[0]}s')
+        sub.append({'holm': f'Holm-adjusted p, {len(pairs)} pairs',
+                    'fdr': f'FDR-adjusted p, {len(pairs)} pairs',
+                    'none': 'unadjusted p'}[correction])
+        corr_title = f'{method_label} {corr_word}{adj_note}\n(' + '; '.join(sub) + ')'
+        pcorr_title = (f'{method_label} Partial {corr_word}{adj_note}\n(residuals after '
+                       'removing all other variables; ' + '; '.join(sub) + ')')
 
-        # Both partial figures carry the same clarifying second line.
-        pcorr_full = pcorr_title + '\n(residuals after removing all other variables)'
+        if targets:
+            rows_v = targets
+            cols_v = targets + [v for v in vars_ if v not in targets]
+            plot_s = lambda t, arr, ttl, **kw: self._plot_corr_rect_scatter(
+                t, rows_v, cols_v, arr, ttl, **kw)
+            plot_t = lambda t, ttl: self._plot_corr_rect_table(t, rows_v, cols_v, ttl)
+        else:
+            plot_s = lambda t, arr, ttl, **kw: self._plot_corr_scatter(
+                t, vars_, None, ttl, pair_arrays=arr, **kw)
+            plot_t = lambda t, ttl: self._plot_corr_table(t, vars_, ttl)
 
-        fig_partial_scatter = None
+        fig_scatter = plot_s(self.correlation_table, pair_arrays, corr_title)
+        fig_table = plot_t(self.correlation_table, corr_title)
+        fig_partial_scatter = fig_partial_table = None
         if partial_table is not None:
-            fig_partial_scatter = self._plot_corr_scatter(
-                partial_table, vars_, residuals, pcorr_full,
-                xlabel_suffix=' (residual)', ylabel_suffix=' (residual)',
-                pair_arrays=pair_residuals)
-
-        fig_table = self._plot_corr_table(self.correlation_table, vars_, corr_title)
-
-        fig_partial_table = None
-        if partial_table is not None:
-            fig_partial_table = self._plot_corr_table(partial_table, vars_, pcorr_full)
+            fig_partial_scatter = plot_s(partial_table, partial_arrays, pcorr_title,
+                                         xlabel_suffix=' (residual)',
+                                         ylabel_suffix=' (residual)')
+            fig_partial_table = plot_t(partial_table, pcorr_title)
 
         return CorrelationResult(
             correlation_table=self.correlation_table,
@@ -4079,7 +4183,120 @@ class Kbstat(CurveMixin):
             fig_table=fig_table,
             fig_partial_scatter=fig_partial_scatter,
             fig_partial_table=fig_partial_table,
+            summary=summary,
         )
+
+    def _corr_id_depths(self):
+        """options.id as the nesting levels a correlation is computed at.
+
+        Returns (depth, names, notes): depth[i] are the columns whose combination
+        identifies a unit at nesting depth i ('subject/trial' -> [['subject'],
+        ['subject', 'trial']]), names[i] that level's name for messages
+        ('subject', 'trial'). The nesting syntax is the models' own: '/' nests,
+        ':' combines ('subject/orthosis:speed' nests the condition cells in the
+        subject). A crossed second grouping factor has no place in a
+        correlation and is ignored, with a note.
+        """
+        groups = self._id_groups()
+        if not groups:
+            return [], [], []
+        notes = []
+        if len(groups) > 1:
+            notes.append(f"options.id has several grouping terms; the correlation "
+                         f"uses the first, {groups[0]!r}, and ignores "
+                         f"{', '.join(repr(g) for g in groups[1:])}.")
+        depth, names, cols = [], [], []
+        for part in groups[0].split('/'):
+            new = [c.strip() for c in part.split(':') if c.strip()]
+            cols = cols + [c for c in new if c not in cols]
+            depth.append(list(cols))
+            names.append(part.strip())
+        missing = [c for c in cols if c not in self.data.columns]
+        if missing:
+            raise ValueError(f"options.id names {missing}, not found in the data")
+        return depth, names, notes
+
+    def _corr_summary(self, method, rm, levels, depth, names, notes, complete,
+                      control, correction, n_tests, partial, vars_, targets):
+        """The text that says what correlate() computed and how to read it."""
+        L = []
+        o = self.options
+        ctrl = ', '.join(self._disp(c) for c in control)
+        if rm:
+            unit = names[0]
+            n_units = complete[depth[0]].drop_duplicates().shape[0]
+            L.append("Repeated-measures correlation (rmcorr; Bakdash & Marusich 2017), "
+                     f"id = '{o.id}'.")
+            counts = f"Rows used: {len(complete)} of {len(self.data)}, from {n_units} {unit}s"
+            for i in range(1, len(depth)):
+                counts += (f", {complete[depth[i]].drop_duplicates().shape[0]} "
+                           f"{names[i]}s")
+            L.append(counts + " (rows complete in every variable; a pair with "
+                     "missing values elsewhere may use more).")
+            L.append("")
+            L.append("Levels (columns of Correlation.csv):")
+            for lv in levels:
+                col = 'r' if not lv['key'] else f"r_{lv['key']}"
+                if lv['key'] == 'between':
+                    what = (f"Pearson r of the {unit} means, n = number of {unit}s, "
+                            "df = n - 2")
+                elif lv['agg'] is None:
+                    g = names[depth.index(lv['grp'])]
+                    what = f"rows, with one intercept per {g}, df = rows - {g}s - 1"
+                else:
+                    inner = names[depth.index(lv['agg'])]
+                    what = (f"{inner} means, with one intercept per "
+                            f"{names[depth.index(lv['grp'])]}, df = {inner}s - "
+                            f"{names[depth.index(lv['grp'])]}s - 1")
+                main = '  [main result]' if not lv['key'] else ''
+                L.append(f"  {col:<18} {lv['label']}: {what}{main}")
+            if control:
+                L.append(f"  Every level is adjusted for {ctrl}; each control "
+                         "takes one df (a categorical one, one per level beyond the first).")
+            L.append("")
+            L.append(f"The main r is the common within-{unit} slope, as a correlation: "
+                     f"how two variables move together across the repeated measurements "
+                     f"of the same {unit}. Differences between {unit}s do not enter it; "
+                     f"they are r_between, which can differ in size and even sign.")
+            if len(depth) > 1 and levels[-1]['agg'] is None and levels[-1]['key']:
+                L.append(f"Caution: the p of the within-{names[-1]} level is optimistic. "
+                         f"Consecutive cycles of one {names[-1]} are autocorrelated, so "
+                         "they carry less independent information than their number "
+                         "suggests, and its df count every cycle.")
+            if len(depth) == 1 and not any(n.startswith('Warning: Rows repeat') for n in notes):
+                L.append(f"Each row counts as one repeated measurement of its {unit}. If "
+                         f"rows are repeated cycles of the same condition (several "
+                         f"strides of one trial), they are not independent repeats: "
+                         f"use a nested id, e.g. id = '{unit}/trial', so the main r is "
+                         f"computed on trial means.")
+            L.append("rmcorr assumes one slope shared by all "
+                     f"{unit}s. For individual slopes or a non-normal outcome fit the "
+                     f"mixed model y ~ x{' + ' + ' + '.join(control) if control else ''} "
+                     f"+ (1 + x | {unit}) instead (y, covariate = x, slope = x, "
+                     f"id = '{o.id}').")
+        else:
+            L.append(f"{method.capitalize()} correlation"
+                     + (f", id = '{o.id}'" if depth else '') + ".")
+            L.append(f"Rows: {len(complete)} complete in every variable, of "
+                     f"{len(self.data)} (each pair uses its own complete rows).")
+            if control:
+                L.append(f"Adjusted for {ctrl} (df = n - 2 - number of control columns).")
+        if partial:
+            L.append("Partial correlations: each pair additionally adjusted for all "
+                     "other correlated variables (PartialCorrelation.csv).")
+        L.append("")
+        cname = {'holm': 'Holm', 'fdr': 'Benjamini-Hochberg (FDR)', 'none': 'no'}[correction]
+        L.append(f"Multiple testing: {cname} correction across {n_tests} pair(s)"
+                 + (", per level" if rm and len(levels) > 1 else "")
+                 + "; significance stars use p_adj.")
+        if n_tests > 50 and not targets:
+            L.append(f"{n_tests} tests is a large family, and the correction costs power "
+                     "accordingly. If only some variables are of interest, name them in "
+                     "correlation_target to correlate them with the others only.")
+        if notes:
+            L.append("")
+            L.extend(notes)
+        return '\n'.join(L)
 
     @staticmethod
     def _text_width_in(s, fontsize, weight='bold', family=None):
@@ -4189,58 +4406,219 @@ class Kbstat(CurveMixin):
             for j in range(i):                            # lower triangle: x=var j, y=var i
                 sub = ax.inset_axes((j + pad, yc + pad, 1 - 2 * pad, 1 - 2 * pad),
                                     transform=ax.transData)
-                # Partial grids pass pair-specific residuals (both members
-                # residualised on the same conditioning set, excluding the pair).
-                pr = None
-                if pair_arrays is not None:
-                    pr = (pair_arrays.get((vars_[j], vars_[i]))
-                          or pair_arrays.get((vars_[i], vars_[j])))
-                    if pr is not None and pair_arrays.get((vars_[j], vars_[i])) is None:
-                        pr = (pr[1], pr[0])          # stored the other way round
-                if pr is not None:
-                    xd = np.asarray(pr[0], dtype=float)
-                    yd = np.asarray(pr[1], dtype=float)
-                else:
-                    xd = np.asarray(data_arrays[vars_[j]], dtype=float)
-                    yd = np.asarray(data_arrays[vars_[i]], dtype=float)
-                m_ = ~(np.isnan(xd) | np.isnan(yd))
-                xd, yd = xd[m_], yd[m_]
-                sub.scatter(xd, yd, color=color, alpha=0.5, s=6, linewidths=0)
-                if len(xd) >= 2 and np.std(xd) > 0:
-                    mm, bb = np.polyfit(xd, yd, 1)
-                    xl = np.array([xd.min(), xd.max()])
-                    sub.plot(xl, mm * xl + bb, color='red', linewidth=0.9)
-                sub.set_xticks([])
-                sub.set_yticks([])
-                for sp in sub.spines.values():
-                    sp.set_edgecolor('0.75')
-                    sp.set_linewidth(0.5)
-
-                res = self._corr_lookup(corr_df, vars_[j], vars_[i])
-                if res is not None:
-                    r_val, _p, stars, sig = res
-                    if sig:
-                        tcol = '#b2182b' if r_val > 0 else '#2166ac'
-                        rtxt, weight = f"{r_val:.2f}{stars}", 'bold'
-                        # Outline the whole cell, not just its r-value: in a large
-                        # grid the coloured bold text alone is easy to miss. The
-                        # frame carries both facts at once, its weight marking
-                        # significance and its colour the direction, using the same
-                        # red/blue encoding as the r-value itself.
-                        for sp in sub.spines.values():
-                            sp.set_edgecolor(tcol)
-                            sp.set_linewidth(1.2)
-                    else:
-                        tcol, rtxt, weight = '0.55', f"{r_val:.2f}", 'normal'
-                    sub.text(0.05, 0.95, rtxt, transform=sub.transAxes,
-                             ha='left', va='top', fontsize=fs_r,
-                             color=tcol, fontweight=weight,
-                             bbox=dict(boxstyle='round,pad=0.15', facecolor='white',
-                                       alpha=0.6, edgecolor='none'))
+                cell = self._corr_cell_data(pair_arrays, data_arrays, vars_[j], vars_[i])
+                if cell is None:
+                    sub.remove()
+                    continue
+                self._draw_corr_cell(sub, cell,
+                                     self._corr_lookup(corr_df, vars_[j], vars_[i]),
+                                     fs_r, color)
 
         self._draw_corr_title(
             ax, t_lines, t_sizes, (x_lo + x_hi) / 2, title_y + t_h / 2, cell_in,
             bbox=dict(boxstyle='square,pad=0.4', facecolor='none', edgecolor='none'))
+        self._show_fig(fig)
+        return fig
+
+    @staticmethod
+    def _corr_cell_data(pair_arrays, data_arrays, xv, yv):
+        """(x, y, groups) for the scatter cell with xv across and yv up, or None.
+
+        pair_arrays holds one (x, y, groups) per correlated pair, in the order
+        the pair was computed; groups are integer person codes (None = one
+        group). data_arrays, the older form, maps a variable to its column.
+        """
+        if pair_arrays is not None:
+            if (xv, yv) in pair_arrays:
+                c = pair_arrays[(xv, yv)]
+            elif (yv, xv) in pair_arrays:
+                c = pair_arrays[(yv, xv)]
+                c = (c[1], c[0]) + tuple(c[2:])
+            else:
+                return None
+            return (c[0], c[1], c[2] if len(c) > 2 else None)
+        if data_arrays is None:
+            return None
+        return (data_arrays[xv], data_arrays[yv], None)
+
+    def _draw_corr_cell(self, sub, cell, res, fs_r, color):
+        """One scatter cell: points, the fitted line(s), the r annotation.
+
+        With groups (repeated-measures mode) each person gets a colour and a
+        line of the common within-person slope through their own means: the
+        parallel lines are the rmcorr model, and the slope is the one its r
+        describes. Without groups it is one least-squares line.
+        """
+        xd = np.asarray(cell[0], dtype=float)
+        yd = np.asarray(cell[1], dtype=float)
+        g = cell[2]
+        m_ = ~(np.isnan(xd) | np.isnan(yd))
+        xd, yd = xd[m_], yd[m_]
+        g = None if g is None else np.asarray(g)[m_]
+        if g is not None and len(g):
+            _, g = np.unique(g, return_inverse=True)
+            k = int(g.max()) + 1
+            cmap = plt.get_cmap('tab20' if k <= 20 else 'turbo')
+            cols = [cmap(i % 20) if k <= 20 else cmap(i / max(k - 1, 1)) for i in range(k)]
+            sub.scatter(xd, yd, c=[cols[i] for i in g], alpha=0.6, s=6, linewidths=0)
+            cnt = np.bincount(g, minlength=k).astype(float)
+            mx = np.bincount(g, weights=xd, minlength=k) / cnt
+            my = np.bincount(g, weights=yd, minlength=k) / cnt
+            dx, dy = xd - mx[g], yd - my[g]
+            if (dx ** 2).sum() > 0:
+                b = (dx * dy).sum() / (dx ** 2).sum()
+                for i in range(k):
+                    xi = xd[g == i]
+                    if len(xi) >= 2 and xi.max() > xi.min():
+                        xl = np.array([xi.min(), xi.max()])
+                        sub.plot(xl, my[i] + b * (xl - mx[i]), color=cols[i],
+                                 linewidth=0.9)
+        else:
+            sub.scatter(xd, yd, color=color, alpha=0.5, s=6, linewidths=0)
+            if len(xd) >= 2 and np.std(xd) > 0:
+                mm, bb = np.polyfit(xd, yd, 1)
+                xl = np.array([xd.min(), xd.max()])
+                sub.plot(xl, mm * xl + bb, color='red', linewidth=0.9)
+        sub.set_xticks([])
+        sub.set_yticks([])
+        for sp in sub.spines.values():
+            sp.set_edgecolor('0.75')
+            sp.set_linewidth(0.5)
+        if res is None or not np.isfinite(res[0]):
+            return
+        r_val, _p, stars, sig = res
+        if sig:
+            tcol = '#b2182b' if r_val > 0 else '#2166ac'
+            rtxt, weight = f"{r_val:.2f}{stars}", 'bold'
+            # Outline the whole cell, not just its r-value: in a large grid the
+            # coloured bold text alone is easy to miss. The frame's weight marks
+            # significance and its colour the direction, as the r-value does.
+            for sp in sub.spines.values():
+                sp.set_edgecolor(tcol)
+                sp.set_linewidth(1.2)
+        else:
+            tcol, rtxt, weight = '0.55', f"{r_val:.2f}", 'normal'
+        sub.text(0.05, 0.95, rtxt, transform=sub.transAxes,
+                 ha='left', va='top', fontsize=fs_r,
+                 color=tcol, fontweight=weight,
+                 bbox=dict(boxstyle='round,pad=0.15', facecolor='white',
+                           alpha=0.6, edgecolor='none'))
+
+    @staticmethod
+    def _rect_cells(rows, cols):
+        """(i, j) of the cells a target grid draws: each pair once, so a pair of
+        two targets appears in the row of the earlier one only."""
+        out = []
+        for i, rv in enumerate(rows):
+            for j, cv in enumerate(cols):
+                if cv == rv or (cv in rows and rows.index(cv) < i):
+                    continue
+                out.append((i, j))
+        return out
+
+    def _plot_corr_rect_scatter(self, corr_df, rows, cols, pair_arrays, title,
+                                xlabel_suffix='', ylabel_suffix=''):
+        """Scatter grid for correlation_target: one row per target, one column
+        per variable, the target on the y axis. Returns the figure."""
+        # A column with no cell left (the first target's own) is dropped.
+        used = sorted({j for _i, j in self._rect_cells(rows, cols)})
+        cols = [cols[j] for j in used]
+        self._apply_font()
+        nr, nc = len(rows), len(cols)
+        kmax = max(nr, nc)
+        color = sns.color_palette()[0]
+        fs_lab = max(7.0, min(9.0, 72.0 / max(kmax, 1)))
+        fs_r = max(6.5, min(8.0, 66.0 / max(kmax, 1)))
+        cell_in = 1.0 if kmax <= 6 else (0.75 if kmax <= 12 else 0.52)
+        pad = 0.08
+        char_w = 0.62 * fs_lab / 72.0 / cell_in
+        left = max(len(self._disp(v)) for v in rows) * char_w + 0.3
+        top = max(len(self._disp(v)) for v in cols) * char_w + 0.3
+        x_lo, x_hi = -left, nc + 0.1
+        t_lines, t_sizes, t_w, t_h = self._corr_title_geom(
+            title, cell_in, (x_hi - x_lo) * cell_in)
+        extra = t_w / cell_in + 0.3 - (x_hi - x_lo)
+        if extra > 0:
+            x_lo, x_hi = x_lo - extra / 2, x_hi + extra / 2
+        y_lo, y_hi = -0.1, nr + top + t_h
+        fig = plt.figure(figsize=((x_hi - x_lo) * cell_in, (y_hi - y_lo) * cell_in))
+        ax = fig.add_axes((0, 0, 1, 1))
+        ax.set_xlim(x_lo, x_hi)
+        ax.set_ylim(y_lo, y_hi)
+        ax.axis('off')
+        for i, rv in enumerate(rows):
+            ax.text(-0.1, nr - 1 - i + 0.5, self._disp(rv), ha='right', va='center',
+                    fontsize=fs_lab, fontweight='bold')
+        for j, cv in enumerate(cols):
+            ax.text(j + 0.5, nr + 0.1, self._disp(cv), ha='center', va='bottom',
+                    rotation=90, fontsize=fs_lab, fontweight='bold')
+        for i, j in self._rect_cells(rows, cols):
+            yc = nr - 1 - i
+            cell = self._corr_cell_data(pair_arrays, None, cols[j], rows[i])
+            if cell is None:
+                continue
+            sub = ax.inset_axes((j + pad, yc + pad, 1 - 2 * pad, 1 - 2 * pad),
+                                transform=ax.transData)
+            self._draw_corr_cell(sub, cell, self._corr_lookup(corr_df, cols[j], rows[i]),
+                                 fs_r, color)
+        self._draw_corr_title(ax, t_lines, t_sizes, (x_lo + x_hi) / 2, y_hi - 0.1,
+                              cell_in)
+        self._show_fig(fig)
+        return fig
+
+    def _plot_corr_rect_table(self, corr_df, rows, cols, title):
+        """Colour-coded table for correlation_target: targets as rows, every
+        variable as a column. Returns the figure."""
+        # A column with no cell left (the first target's own) is dropped.
+        used = sorted({j for _i, j in self._rect_cells(rows, cols)})
+        cols = [cols[j] for j in used]
+        self._apply_font()
+        import matplotlib.patches as mpatches
+        cmap = plt.cm.RdBu_r
+        nr, nc = len(rows), len(cols)
+        kmax = max(nr, nc)
+        fs = max(7.0, min(9.0, 72.0 / max(kmax, 1)))
+        cell_in = 0.55 if kmax <= 12 else 0.48
+        char_w = 0.62 * fs / 72.0 / cell_in
+        left = max(len(self._disp(v)) for v in rows) * char_w + 0.3
+        top = max(len(self._disp(v)) for v in cols) * char_w + 0.3
+        x_lo, x_hi = -left, nc + 0.1
+        t_lines, t_sizes, t_w, t_h = self._corr_title_geom(
+            title, cell_in, (x_hi - x_lo) * cell_in)
+        extra = t_w / cell_in + 0.3 - (x_hi - x_lo)
+        if extra > 0:
+            x_lo, x_hi = x_lo - extra / 2, x_hi + extra / 2
+        y_lo, y_hi = -(top + t_h + 0.35), nr + 0.15
+        fig = plt.figure(figsize=((x_hi - x_lo) * cell_in, (y_hi - y_lo) * cell_in))
+        ax = fig.add_axes((0, 0, 1, 1))
+        ax.set_xlim(x_lo, x_hi)
+        ax.set_ylim(y_lo, y_hi)
+        ax.invert_yaxis()
+        ax.axis('off')
+        for i, rv in enumerate(rows):
+            ax.text(-0.1, i + 0.5, self._disp(rv), ha='right', va='center',
+                    fontsize=fs + 0.5, fontweight='bold')
+        for j, cv in enumerate(cols):
+            ax.text(j + 0.5, -0.1, self._disp(cv), ha='center', va='bottom',
+                    rotation=90, fontsize=fs + 0.5, fontweight='bold')
+        for i, j in self._rect_cells(rows, cols):
+            res = self._corr_lookup(corr_df, cols[j], rows[i])
+            if res is None or not np.isfinite(res[0]):
+                continue
+            r_val, _p, stars, sig = res
+            if sig:
+                facecolor = cmap((r_val + 1) / 2)
+                textcolor = 'white' if abs(r_val) > 0.5 else '0.15'
+                label, weight = f"{r_val:.2f}{stars}", 'bold'
+            else:
+                facecolor, textcolor = '1.0', '0.45'
+                label, weight = f"{r_val:.2f}", 'normal'
+            ax.add_patch(mpatches.Rectangle((j, i), 1, 1, facecolor=facecolor,
+                                            edgecolor='0.8', linewidth=0.4))
+            ax.text(j + 0.5, i + 0.5, label, ha='center', va='center',
+                    fontsize=fs, color=textcolor, fontweight=weight)
+        self._draw_corr_title(ax, t_lines, t_sizes, (x_lo + x_hi) / 2,
+                              y_lo + 0.1, cell_in, sign=-1.0)
         self._show_fig(fig)
         return fig
 
@@ -4252,7 +4630,9 @@ class Kbstat(CurveMixin):
         if len(row) == 0:
             return None
         r_val = float(row.iloc[0]['r'])
-        p_val = float(row.iloc[0]['p'])
+        # The adjusted p decides significance where there is one: the stars
+        # in the table are computed from it too.
+        p_val = float(row.iloc[0]['p_adj' if 'p_adj' in corr_df.columns else 'p'])
         stars = str(row.iloc[0]['significance'])
         if stars in ('n.s.', 'nan', 'None'):
             stars = ''
@@ -4308,7 +4688,7 @@ class Kbstat(CurveMixin):
         for i in range(k):                   # row i == variable i
             for j in range(i):               # strict lower triangle (col j < i)
                 res = self._corr_lookup(corr_df, vars_[j], vars_[i])
-                if res is None:
+                if res is None or not np.isfinite(res[0]):
                     continue
                 r_val, p_val, stars, sig = res
                 if sig:
@@ -4450,6 +4830,11 @@ class Kbstat(CurveMixin):
                 self._write_corr(cr.partial_table, out_dir, 'PartialCorrelation')
             if cr.vif_table is not None:
                 self._write_corr(cr.vif_table, out_dir, 'VIF', disp_vals=False)
+            if getattr(cr, 'summary', ''):
+                with open(os.path.join(out_dir, 'CorrelationSummary.txt'), 'w',
+                          encoding='utf-8') as fh:
+                    fh.write(cr.summary + '\n')
+                print(f'Saved CorrelationSummary.txt to {out_dir}')
             for fig, stem in [(cr.fig_scatter, 'Correlation'), (cr.fig_table, 'CorrelationTable'),
                               (cr.fig_partial_scatter, 'PartialCorrelation'),
                               (cr.fig_partial_table, 'PartialCorrelationTable')]:
@@ -9441,6 +9826,7 @@ _ENUM_OPTIONS = {
                            'levels', 'none'),
     'y_label':            ('variable_with_units', 'variable_only', 'none'),
     'correlation_method': ('pearson', 'spearman'),
+    'correlation_correction': ('holm', 'fdr', 'none'),
     'posthoc_method':     ('emm',),
     'effect_labels':      ('cohen', 'centred'),
     'alpha_stars':        ('cut', 'scale', 'keep'),
