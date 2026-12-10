@@ -1,5 +1,15 @@
 # Changes
 
+## [2.4.1] - 2026-12-10
+
+### Bugs
+
+- A `Data.csv` that kbstatpy exported can be analysed again: with a scaled covariate or a binomial count, the run failed at export because the file already had `<name>_scaled` or `<y>_proportion`. Results were never affected. An input column that merely shares such a name is replaced in the export, with a warning.
+
+### Changes
+
+- `clda` is accepted as another name for `baseline`.
+
 ## [2.4.0] - 2026-12-10
 
 ### Features

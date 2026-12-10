@@ -91,7 +91,8 @@ def test_every_option_has_a_readme_row():
     documented = set(re.findall(r'^\| `(\w+)` \|', readme, re.M))
     # Alternative spellings are documented as such, not given rows of their own;
     # show_outliers is deprecated.
-    exempt = {'correlate', 'constraint', 'show_outliers'}
+    from kbstatpy.kbstat import _OPTION_SYNONYMS
+    exempt = set(_OPTION_SYNONYMS) | {'show_outliers'}
     missing = sorted(f.name for f in dataclasses.fields(KbstatOptions)
                      if f.name not in documented and f.name not in exempt)
     assert not missing, f'options with no README row: {missing}'

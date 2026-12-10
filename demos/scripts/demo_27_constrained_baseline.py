@@ -12,6 +12,9 @@ groups differ only after the intervention. It is the mixed-model counterpart of
 ANCOVA on the baseline, and it keeps children who dropped out after the
 baseline.
 
+The option is options.baseline, also accepted as options.clda (the method's
+name): options.clda = 'pre' is the same model.
+
 Data: `training_rct.csv`, SIMULATED (see export_datasets.R): 40 children
 randomised 20/20 to training or waitlist, reaction time before and after, six
 trials per session, four drop-outs after the baseline. Built in: training makes
@@ -72,5 +75,5 @@ Kbstat(options).run_save()
 
 # --- Part 2: constrained baseline (cLDA) ------------------------------------------
 options = options_for('clda')
-options.baseline     = 'pre'                   # or 'time: pre'
+options.baseline     = 'pre'                   # or 'time: pre'; or options.clda
 Kbstat(options).run_save()

@@ -8,7 +8,8 @@ singular) got no error, no warning and no analysis -- the option simply appeared
 not to work.
 
 `correlate` and `constraint` are now declared synonyms of `correlation` and
-`constraints`. They are synonyms, not deprecations: neither spelling is
+`constraints`, and `clda` (the method's name in the literature) of
+`baseline`. They are synonyms, not deprecations: neither spelling is
 preferred and neither warns. Setting both spellings of the same option to
 different values is a contradiction and raises, because silently picking one
 would be the original failure in a new form.
@@ -56,6 +57,8 @@ def test_synonym_is_copied_onto_the_canonical_option():
     assert k.options.correlation == 'a, b', k.options.correlation
     k = Kbstat(opts(constraint='Year > 1950'))
     assert k.options.constraints == 'Year > 1950', k.options.constraints
+    k = Kbstat(opts(clda='Time: pre'))
+    assert k.options.baseline == 'Time: pre', k.options.baseline
 
 
 def test_canonical_spelling_still_works():
@@ -104,7 +107,8 @@ def test_an_empty_synonym_does_not_wipe_the_canonical_option():
 
 def test_conflicting_spellings_raise():
     for kw in ({'correlate': 'a, b', 'correlation': 'c, d'},
-               {'constraint': 'Year > 1950', 'constraints': 'Year > 1960'}):
+               {'constraint': 'Year > 1950', 'constraints': 'Year > 1960'},
+               {'clda': 'pre', 'baseline': 'post'}):
         try:
             Kbstat(opts(**kw))
         except ValueError as e:

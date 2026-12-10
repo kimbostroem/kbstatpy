@@ -712,6 +712,7 @@ class KbstatOptions:
     # value for both canonical options, meaning "off".
     correlate: object = None     # synonym for `correlation`
     constraint: object = None    # synonym for `constraints`
+    clda: object = None          # synonym for `baseline` (the method's name)
 
 
 #: Unknown names whose nearest spelling is the wrong suggestion ('trial' is

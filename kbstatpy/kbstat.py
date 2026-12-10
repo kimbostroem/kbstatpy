@@ -7263,17 +7263,17 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             # beside them, and n where it was a constant rather than a column.
             d = d.copy()
             y = self.options.y
-            d.insert(list(d.columns).index(y) + 1, f'{y}_proportion', d[y])
+            self._export_insert(d, y, f'{y}_proportion', d[y])
             d[y] = d.pop(_Y_SUCCESSES)
             spec = self._trials_spec()
             if spec and spec[0] == 'constant':
-                d.insert(list(d.columns).index(y) + 1, f'{y}_n', spec[1])
+                self._export_insert(d, y, f'{y}_n', spec[1])
             d = d.drop(columns=_TRIALS_COL)
         if d is not None and _Y_ORDINAL_LABEL in d.columns:
             # The categories as in the file, with the code that was fitted.
             d = d.copy()
             y = self.options.y
-            d.insert(list(d.columns).index(y) + 1, f'{y}_code', d[y])
+            self._export_insert(d, y, f'{y}_code', d[y])
             d[y] = d.pop(_Y_ORDINAL_LABEL)
         if d is not None and _CURVE_NODE in d.columns:
             d = d.drop(columns=[c for c in (_CURVE_NODE, _CURVE_ROW) if c in d.columns])
@@ -7284,9 +7284,37 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             if c not in out.columns:
                 continue
             idx = out.index.intersection(original.index)
-            out.insert(out.columns.get_loc(c) + 1, f'{c}_scaled', out[c])
+            self._export_insert(out, c, f'{c}_scaled', out[c])
             out.loc[idx, c] = original.loc[idx]
         return out
+
+    @staticmethod
+    def _export_insert(df, after, name, values):
+        """Put a derived column `name` right after `after`, in place.
+
+        The input may already have one: a Data.csv that kbstatpy exported,
+        read back in, carries AgePre_scaled or y_proportion from the last run,
+        and DataFrame.insert refused the duplicate -- after the model had been
+        fitted, so the whole run failed at export. The column written now is
+        the one this run fitted, so it replaces the old one; if the values
+        differ, the old column was not a stale export, and saying so is
+        better than overwriting it silently.
+        """
+        if name in df.columns:
+            old = df.pop(name)
+            new = pd.Series(values, index=df.index)
+            try:
+                same = np.allclose(pd.to_numeric(old), pd.to_numeric(new),
+                                   rtol=1e-9, atol=1e-12, equal_nan=True)
+            except (TypeError, ValueError):
+                same = old.astype(str).equals(new.astype(str))
+            if not same:
+                warnings.warn(
+                    f"The data already have a column {name!r} that is not what this "
+                    f"run fitted; the exported Data.csv has kbstatpy's {name!r} in "
+                    f"its place (the input file is unchanged). Rename the column to "
+                    f"keep both.", stacklevel=3)
+        df.insert(df.columns.get_loc(after) + 1, name, values)
 
     def _compute_vif(self):
         """Variance inflation factors for the model's numeric fixed effects.
@@ -10501,6 +10529,7 @@ kbstat_term_ranks <- function(d, base, cands) {
 _OPTION_SYNONYMS = {
     'correlate':  'correlation',
     'constraint': 'constraints',
+    'clda':       'baseline',
 }
 _POSTHOC_ADJUST_MAP = {
     'holm': 'holm', 'hochberg': 'hochberg', 'hommel': 'hommel',

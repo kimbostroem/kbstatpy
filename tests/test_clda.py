@@ -292,6 +292,9 @@ except ValueError as e:
           'ambiguous' in str(e) and "'Time: pre'" in str(e), str(e))
 kb6 = run(D1, 'explicit', baseline='Time: pre')
 check("'Time: pre' and 'pre' fit the same model", close(kb6.logLik, kb1.logLik, rtol=1e-9))
+kb6c = run(D1, 'synonym', baseline='', clda='pre')
+check("clda = 'pre' (synonym) fits the same cLDA model",
+      kb6c._clda_active() and close(kb6c.logLik, kb1.logLik, rtol=1e-9))
 
 # --- 6. several y: the per-y workers build the cLDA factor too -------------------
 kb7 = run(D1, 'multi_y', y='RT, Score')
