@@ -1,5 +1,15 @@
 # Changes
 
+## [2.4.0] - 2026-12-10
+
+### Features
+
+- `slope_by = 'Group'` with `slope = 'Time'` estimates the random-slope variance separately for each group: how much subjects differ in their change may differ between, say, an intervention and a waitlist. Slopes are coded as change from the first level of Time (with `baseline`, the baseline). Opt-in; compare its AIC with the shared variance.
+
+### Changes
+
+- An uncorrelated (diagonal) random slope on a factor depends on how the factor is coded, so its tests rest on an arbitrary choice; this affects `slope_correlated = False` and the `'auto'` fallback. kbstatpy now warns and notes it in `Summary.txt`. **Results from such fits may shift under another coding: prefer the correlated structure, or `slope_by`.**
+
 ## [2.3.0] - 2026-12-10
 
 ### Features

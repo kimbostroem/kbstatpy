@@ -25,6 +25,7 @@ from ._clmm import Clmm
 from . import _ranef
 from ._curve_kbstat import CurveMixin, _CURVE_NODE, _CURVE_ROW
 from ._clda import CldaMixin, CLDA_COL
+from ._slopeby import SlopeByMixin
 from ._scriptdir import (chdir as _chdir,
                          script_dir as _script_dir)
 
@@ -247,7 +248,7 @@ class Output:
         return f"<kbstatpy.Output: {len(self.results)} model(s) [{ys}]{suffix}>"
 
 
-class Kbstat(CldaMixin, CurveMixin):
+class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
     """Generalized linear mixed model analysis with post-hoc pairwise comparisons."""
 
     # Exposed on the class as well as at package level, so a script that has
@@ -853,6 +854,7 @@ class Kbstat(CldaMixin, CurveMixin):
         self._normalize_wide2long()
         self._normalize_curve()
         self._normalize_baseline()
+        self._normalize_slope_by()
         try:
             o.alpha = float(o.alpha)
         except (TypeError, ValueError):
@@ -2133,6 +2135,7 @@ class Kbstat(CldaMixin, CurveMixin):
         self._apply_constraints()
         self._drop_missing_factor_rows()
         self._apply_clda()
+        self._apply_slope_by()
         # After the constraints, so a constraint on y reads the counts as they
         # are in the file, not proportions.
         self._apply_trials()
@@ -2213,7 +2216,8 @@ class Kbstat(CldaMixin, CurveMixin):
         # correlated fit is singular; True keeps it but warns and points at 'auto'.
         # Skipped for an explicit formula (the caller owns the RE structure there).
         mode = self.options.slope_correlated
-        handle_re = has_slopes and mode is not False and not self.options.formula
+        handle_re = (has_slopes and mode is not False and not self.options.formula
+                     and not self._slope_by_active())
         if family == 'ordinal':
             self._check_ordinal_options()
             # clmm has no diagonal random-effect structure to fall back to
@@ -2273,6 +2277,9 @@ class Kbstat(CldaMixin, CurveMixin):
                     "False (uncorrelated/diagonal).", stacklevel=2)
 
         self._df_runtime = None                 # re-resolve df method for the (re)fitted model
+        _coding = self._diagonal_coding_warning()
+        if _coding:
+            warnings.warn(_coding, stacklevel=2)
         if not getattr(self, '_df_validated', False):
             self._validate_df_method()          # warn once if df_method is unavailable here
             self._df_validated = True
@@ -6972,6 +6979,8 @@ class Kbstat(CldaMixin, CurveMixin):
         both True and 'auto' build the correlated structure; only False builds
         the diagonal one.
         """
+        if self._slope_by_active():
+            return False                    # per-group slopes are diagonal terms
         if self._slope_correlated_effective is not None:
             return self._slope_correlated_effective
         mode = self.options.slope_correlated
@@ -6983,6 +6992,8 @@ class Kbstat(CldaMixin, CurveMixin):
         an explicit formula is in force (the caller owns the structure there)."""
         if self.options.formula:
             return None
+        if self._slope_by_active():
+            return self._slope_by_note(short)
         if not self._parse_formula(self._build_formula())['slopes']:
             return None
         if self._effective_slope_correlated():
@@ -7462,6 +7473,10 @@ class Kbstat(CldaMixin, CurveMixin):
             # never what a second grouping factor is there for.
             subject = groups[0]
             slopes = self.options.slope
+            if self._slope_by_active() and self._slope_by.get('built'):
+                re_terms = (self._slope_by_re_terms(subject)
+                            + [f'(1 | {g})' for g in groups[1:]])
+                return f'{y} ~ {rhs} + ' + ' + '.join(re_terms)
             if slopes:
                 random_term = ' + '.join(['1'] + slopes)
                 if self._effective_slope_correlated():
@@ -8349,6 +8364,10 @@ class Kbstat(CldaMixin, CurveMixin):
         re_note = self._re_structure_note()
         if re_note:
             lines.append(f'  Random-slope structure : {re_note}')
+        _coding = self._diagonal_coding_warning() if self.model is not None else None
+        if _coding:
+            lines += textwrap.wrap('NOTE: ' + _coding, 70, initial_indent='  ',
+                                   subsequent_indent='  ')
         if self.options.x:                  # no factor, no coding to report
             lines.append(f'  Contrast coding        : effects (contr.sum)')
         if self.model is not None:
@@ -8515,6 +8534,7 @@ class Kbstat(CldaMixin, CurveMixin):
                         '',
                     ]
 
+        lines += self._slope_by_summary_lines()
         lines += self._variance_component_lines()
         lines += self._random_test_lines()
         lines += self._random_estimates_lines()

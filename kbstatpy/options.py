@@ -232,6 +232,13 @@ class KbstatOptions:
     #          structure. The fallback is reported in Summary.txt and the
     #          diagnostics footer. Ignored when an explicit `formula` is supplied.
     slope_correlated: object = 'auto'
+    # A random-slope variance of its own for each level of a group factor:
+    # slope = 'Time', slope_by = 'Group' fits (1 | id) + uncorrelated slope
+    # terms, one per later level of Time and group, coded as change from the
+    # first level of Time (with options.baseline, the baseline). The analogue
+    # of dispersion = 'Group' for the slope. Opt-in, more parameters: compare
+    # the AIC with the shared variance before relying on it. '' = off.
+    slope_by: str = ''
     # Which factors are allowed to interact. Either name the terms, or describe
     # the structure and let kbstatpy write them out:
     #   'auto'          every interaction the DESIGN can support (default)
