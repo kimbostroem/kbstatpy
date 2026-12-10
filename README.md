@@ -271,6 +271,7 @@ Which of `''` and `'none'` turns something off depends on what the option names,
 | `nested` | str | Default `''`. A factor nested in the first grouping factor of `id`: `nested = 'session'` with `id = 'subject'` fits `(1 \| subject/session)`, the same as `id = 'subject/session'`, and is read back from either. For several trials per subject and condition, name the condition, not the trial number. With one row per subject and condition the fit stops with an explanation: the term would be the residual |
 | `slope` | list / str | Variables with random slopes, e.g. `'A, B'` → `(1 + A + B \| id)`. Needs several values per id and level of the slope variable; with one value per subject and condition the fit stops with a plain `UnidentifiableRandomEffects` error |
 | `slope_correlated` | bool or str | Default `'auto'`. Covariance structure for the slopes: `True` full, `False` diagonal, `'auto'` full with a diagonal fallback when it comes back singular |
+| `baseline` | str | Default `''`. Constrained baseline (cLDA) for randomised pre/post designs: `'Time: pre'`, or just `'pre'` when only one factor of `x` has that level (two factors with the level is an error asking for the `'Time: pre'` form). With `x = 'Time, Group'` it fits `y ~ Time + Time:Group` with one baseline mean shared by all groups, so they differ only at the follow-ups (the mixed-model ANCOVA). Subjects measured at baseline only are kept. ANOVA rows `Time` and `Time:Group`; post-hoc of each group contrast at each follow-up and each group's change from baseline; plots show the shared baseline. Needs exactly two factors in `x`; not with `formula`, `model_comparison`, `profile_across`, `ordered` or `curve`. See [cLDA or Time × Group](STATISTICAL_NOTES.md#randomised-prepost-designs-constrained-baseline-clda-or-time--group-interaction-demo-27) |
 | `interaction` | list / str / int | Default `'auto'`, every interaction the design can support. `''` is additive, an integer caps the order, `'all'` is the full factorial, or name the terms. `'all'` and an order cross the covariates with the factors; `'auto'` leaves covariates additive. Generated terms such as `z^2` stay additive. See [Model structure](STATISTICAL_NOTES.md#model-structure-and-why-kbstatpy-will-not-pick-one-for-you) |
 | `covariate` | list / str | Numeric covariates: in the model, out of the plots and post-hoc. An entry may be a power or function of one column: `'z^2'` fits the polynomial z + z² from centred z, `'log(w)'`, `'sqrt(t)'` or `'z^0.5'` transform the raw values, `'I(z^2)'` is exactly z². See [Curved covariates](#curved-covariates-powers-and-functions) |
 | `scale_covariates` | bool | Default `True`. Centre and scale the numeric covariates to z-scores before fitting. It changes no result — a covariate not in an interaction has its coefficient and its standard error divided by the same number, so every t, F and p is identical, and estimated marginal means are evaluated at the covariate means either way — but it conditions the optimisation, which matters where covariates span very different magnitudes. `Data.csv` keeps each covariate in its own units and adds the fitted values beside it as `<name>_scaled`, and `Summary.txt` names what was scaled. Categorical and constant covariates are left alone |
@@ -678,7 +679,7 @@ The effect size labels use Cohen's small, medium and large values as lower thres
 
 ## Demo scripts
 
-Twenty-seven worked examples are included in the `demos/` folder; each demo's script
+Twenty-eight worked examples are included in the `demos/` folder; each demo's script
 docstring and notebook intro cell explain its dataset and statistical content.
 Run any demo with:
 
@@ -716,6 +717,7 @@ python3 demos/scripts/demo_01_unpaired.py
 | `demo_24_ordinal.py` | `wine.csv` | Ordered categories with `distribution = 'ordinal'`: bitterness ratings 1–5 of nine judges, temperature × skin contact; expected categories, odds ratios, category probabilities and the proportional-odds test, and the same data as text categories with `y_levels` |
 | `demo_25_repeated_correlation.py` | `bland1995.csv`, `gait.csv` (simulated) | Repeated-measures correlation with `id`: within-subject r = −0.51 against a between-subject r of 0.08 (as R's `rmcorr`); then gait cycles in trials in participants, `id = 'subject/trial'`, with `correlation_target` and `correlation_control = 'speed'`. Pooled naively, knee flexion and KCF give r = −0.11 on 1438 df; within participants r = 0.84, between them −0.92 |
 | `demo_26_random_effects.py` | `insoles.csv` (simulated) | Random effects: per-subject t-tests on strides call two recordings of the same insole "different" as often as two insoles; the variance components, `random_test` of the individual-response terms (`subject:condition`) against recording noise (`measurement`), each subject's own insole contrast with `random_estimates`, and whether it replicates two weeks later with `replication = 'date'` |
+| `demo_27_constrained_baseline.py` | `training_rct.csv` (simulated) | Randomised pre/post trial with `baseline = 'pre'` (cLDA): the waitlist group started 13 % slower by chance; the Time × Group interaction misses the training effect (p = 0.097), the constrained baseline finds it (ratio 0.90, p = 0.016), keeping the four drop-outs |
 
 **Equivalence to classical tests** (demos 0–5) — see [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md):
 
@@ -747,6 +749,7 @@ python3 demos/scripts/demo_01_unpaired.py
 - **Demo 21** — `curve` tests whole curves, SPM1D-style: an F curve per term, a t curve per comparison, one threshold per curve from random field theory
 - **Demo 22** — `model_comparison` reports which fixed-effect structure the data support, next to the analysis and without changing it; within 2 AIC the criteria do not choose, and a formula is matched to the structures by likelihood, not by its text
 - **Demo 26** — whether subjects respond differently is a question about a variance: `random_test` compares `subject:condition` with the recording-to-recording noise, where counting "significant" subjects counts the noise
+- **Demo 27** — `baseline` fits a randomised pre/post trial with one baseline for all groups (cLDA), so a chance baseline difference and its regression to the mean are not mistaken for a treatment effect
 
 The demo datasets are already included as CSVs in `demos/data/`. You only need
 to regenerate them if you change `export_datasets.R`:
@@ -808,6 +811,7 @@ results inline:
 | 24 · Ordered categories (`distribution = 'ordinal'`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_24_ordinal.ipynb) |
 | 25 · Repeated-measures correlation (`id` in a correlation) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_25_repeated_correlation.ipynb) |
 | 26 · Random effects: variances, tests, per-subject estimates (`random_test`, `random_estimates`) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_26_random_effects.ipynb) |
+| 27 · Randomised pre/post trial: constrained baseline (`baseline`, cLDA) | [notebook ▸](https://colab.research.google.com/github/kimbostroem/kbstatpy/blob/master/demos/notebooks/demo_27_constrained_baseline.ipynb) |
 
 ---
 
@@ -822,6 +826,7 @@ See [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md) for the rationale behind key de
 - **Which scale the post-hoc columns are on** — `emm_1`, `emm_2` and `diff` are on the response scale; `t`, `df` and `p` come from the contrast on the link scale, so under a non-identity link `t` is not `diff` over its standard error, and under a decreasing link the two carry opposite signs. `Summary.txt` states this whenever the link is not the identity
 - **Effect size and CI of the difference** — SMD is Cohen's d against the total SD of y, so pairing changes the CI, not d; `diffCI` is unadjusted and goes with `p`, not `pCorr`
 - **VIF and multicollinearity** — what VIF measures and when it matters
+- **Constrained baseline (cLDA) or Time × Group** — when a randomised pre/post trial should share one baseline (`baseline`): regression to the mean, Lord's paradox, drop-outs under MAR, and when not to
 - **Curves (SPM1D)** — the model at every point, random field theory for one threshold per curve, and where kbstatpy's mixed models differ from SPM1D's
 
 ---

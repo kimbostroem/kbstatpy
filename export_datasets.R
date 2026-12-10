@@ -228,4 +228,36 @@ for (s in sprintf("P%02d", 1:12)) {
 write.csv(do.call(rbind, ins), "demos/data/insoles.csv", row.names = FALSE)
 cat("Exported insoles.csv\n")
 
+# --- Demo 27: constrained baseline (cLDA) ---
+# training_rct (SIMULATED): a randomised trial, 40 children assigned 20/20 to
+# a training or a waitlist group, reaction time (ms) measured before and after,
+# six trials per session, gamma-distributed around the session mean (CV 20 %).
+# On the log scale the session mean is the sum of: the child's level (SD
+# 0.15), the session's own deviation (SD 0.10, which is what makes a group that
+# starts slow by chance look faster afterwards: regression to the mean), a
+# general retest gain at post (3 %) and the training effect (10 % faster). Four
+# children drop out after the baseline. The seed is one where randomisation
+# left the waitlist group 13 % slower at baseline.
+gen_rct <- function(seed) {
+  set.seed(seed)
+  out <- list()
+  ids <- sprintf("C%02d", 1:40)
+  grp <- sample(rep(c("Waitlist", "Training"), 20))
+  drop <- sample(ids, 4)                 # measured at pre only
+  for (i in seq_along(ids)) {
+    u_s <- rnorm(1, 0, 0.15)
+    for (tm in c("pre", "post")) {
+      if (tm == "post" && ids[i] %in% drop) next
+      eff <- if (tm == "post") log(0.97) + (grp[i] == "Training") * log(0.90) else 0
+      mu <- exp(log(650) + u_s + eff + rnorm(1, 0, 0.10))
+      out[[length(out) + 1]] <- data.frame(
+        child = ids[i], group = grp[i], time = tm, trial = 1:6,
+        rt = round(rgamma(6, shape = 1 / 0.2^2, rate = 1 / 0.2^2 / mu)))
+    }
+  }
+  do.call(rbind, out)
+}
+write.csv(gen_rct(25), "demos/data/training_rct.csv", row.names = FALSE)
+cat("Exported training_rct.csv\n")
+
 cat("\nDone. All datasets written to demos/data/\n")

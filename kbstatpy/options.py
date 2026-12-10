@@ -206,6 +206,18 @@ class KbstatOptions:
     # id = 'subject/session', which sets it too. '' (default) = none.
     nested: str = ''
     slope: object = ''       # random slope(s) on id (list or comma-separated)
+    # Constrained longitudinal data analysis (cLDA) for randomised pre/post
+    # designs: 'Time: pre' (or just 'pre', if only one factor of x has that
+    # level) names the baseline. With x = 'Time, Group' the model is then
+    # y ~ Time + Time:Group with ONE baseline mean shared by all groups, so
+    # they differ only at the follow-ups -- the mixed-model analogue of
+    # ANCOVA on the baseline, which keeps subjects measured at baseline only.
+    # Anova: Time (change from the common baseline) and Time:Group (group
+    # differences at follow-up); post-hoc: each group contrast at each
+    # follow-up and each group's change from baseline. Needs exactly two
+    # factors in x; see STATISTICAL_NOTES.md for when it is the right model.
+    # '' (default) = off, the ordinary Time x Group model.
+    baseline: str = ''
     # Random-effect correlation structure for the slopes. Accepts True, False, or
     # 'auto' (the default).
     #   True   fits the full covariance among the random intercept and slopes,

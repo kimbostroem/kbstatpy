@@ -1,5 +1,18 @@
 # Changes
 
+## [2.3.0] - 2026-12-10
+
+### Features
+
+- `baseline = 'Time: pre'` (or just `'pre'`) fits a constrained longitudinal data analysis (cLDA) for randomised pre/post designs: with `x = 'Time, Group'`, one baseline mean for all groups and group differences only at the follow-ups. Works with every family, covariates, `slope = 'Time'`, `split` and several `y`.
+- The ANOVA reports `Time` and `Time:Group`; the post-hoc tables give each group contrast at each follow-up and each group's change from the shared baseline, as ratios under a log or logit link. The plots show the one baseline estimate in both groups.
+- Demo 27 and a section in STATISTICAL_NOTES on when to use cLDA rather than the Time × Group interaction.
+
+### Changes
+
+- With randomisation, cLDA is the model for the treatment effect: the interaction counts a chance baseline difference, and its regression to the mean, as an effect of the groups. Without randomisation the baseline difference is real, and the interaction remains the right model.
+- Subjects measured at baseline only are kept and inform the baseline; this assumes the missing follow-ups are missing at random.
+
 ## [2.2.1] - 2026-12-09
 
 ### Bugs

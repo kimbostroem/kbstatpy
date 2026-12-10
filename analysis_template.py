@@ -54,6 +54,8 @@ options.id = 'subject'                      # random grouping factor, '' for no 
 # options.covariate   = 'age^2, log(dose)'  # curved: age + age^2 (centred), log of raw dose
 # options.scale_covariates = False         # DEFAULT is True: centre/scale them (no test changes)
 # options.slope       = 'condition'         # random slope(s) on options.id, not just an intercept
+# options.baseline    = 'pre'               # randomised pre/post, x = 'time, group': one baseline
+#                                           # for all groups, differences only after (cLDA)
 
 # Several grouping factors, comma-separated, are CROSSED. Use a slash to nest.
 # An unsupported block term fits as a zero variance and a singular fit.

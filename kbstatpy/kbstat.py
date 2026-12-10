@@ -24,6 +24,7 @@ from ._glmmtmb import GlmmTMB
 from ._clmm import Clmm
 from . import _ranef
 from ._curve_kbstat import CurveMixin, _CURVE_NODE, _CURVE_ROW
+from ._clda import CldaMixin, CLDA_COL
 from ._scriptdir import (chdir as _chdir,
                          script_dir as _script_dir)
 
@@ -246,7 +247,7 @@ class Output:
         return f"<kbstatpy.Output: {len(self.results)} model(s) [{ys}]{suffix}>"
 
 
-class Kbstat(CurveMixin):
+class Kbstat(CldaMixin, CurveMixin):
     """Generalized linear mixed model analysis with post-hoc pairwise comparisons."""
 
     # Exposed on the class as well as at package level, so a script that has
@@ -851,6 +852,7 @@ class Kbstat(CurveMixin):
         self._normalize_per_y_options()
         self._normalize_wide2long()
         self._normalize_curve()
+        self._normalize_baseline()
         try:
             o.alpha = float(o.alpha)
         except (TypeError, ValueError):
@@ -1623,15 +1625,19 @@ class Kbstat(CurveMixin):
         labels = list(self._ordinal_levels or [])
         y = self.options.y
         factors = list(self.options.x or [])
-        spec = f'~ {y}' + (f' | {" * ".join(factors)}' if factors else '')
+        # cLDA: the model knows the cells, not Time x Group; expanded below.
+        by = [CLDA_COL] if self._clda_active() else factors
+        spec = f'~ {y}' + (f' | {" * ".join(by)}' if by else '')
         try:
             ro.globalenv['kbstat_prob_model'] = self.model.r_model
             ro.r(f'._kbstat_prob <- as.data.frame(emmeans::emmeans(kbstat_prob_model, '
                  f'{spec}, mode = "prob"))')
-            for c in [y] + factors:
+            for c in [y] + by:
                 ro.r(f'._kbstat_prob[["{c}"]] <- as.character(._kbstat_prob[["{c}"]])')
             pr = p2ri.rpy2py(ro.r('._kbstat_prob'))
             pr = pd.DataFrame(pr).reset_index(drop=True)
+            if self._clda_active():
+                pr = self._clda_expand(pr)
             code = pd.to_numeric(pr[y], errors='coerce')
             pr.insert(pr.columns.get_loc(y) + 1, 'category',
                       [labels[int(k) - 1] if pd.notna(k) and 0 < k <= len(labels) else ''
@@ -2126,6 +2132,7 @@ class Kbstat(CurveMixin):
         self._apply_categorical()
         self._apply_constraints()
         self._drop_missing_factor_rows()
+        self._apply_clda()
         # After the constraints, so a constraint on y reads the counts as they
         # are in the file, not proportions.
         self._apply_trials()
@@ -2282,7 +2289,8 @@ class Kbstat(CurveMixin):
             self.model = Clmm(formula, data=data_to_use,
                               link=link if link not in ('', 'default') else 'logit',
                               n_levels=len(self._ordinal_levels or []))
-            self.model._pending_contrasts = {f: 'contr.sum' for f in (self.options.x or [])}
+            self.model._pending_contrasts = {f: 'contr.sum' for f in (
+                [CLDA_COL] if self._clda_active() else (self.options.x or []))}
         elif family == 'gaussian' and not has_random:
             self.model = Lm(formula, data=data_pl)           # plain LM
         elif family == 'gaussian':
@@ -2701,6 +2709,8 @@ class Kbstat(CurveMixin):
             warnings.warn(
                 "options.test_value applies only to an intercept-only model (no x, "
                 "no covariate) and is ignored here.", stacklevel=2)
+        if self._clda_active():
+            return self._clda_anova_table(method, data_to_use)
         try:
             self.model.anova(jointtest_kwargs={'mode': method, 'lmer_df': method})
         except Exception as exc:
@@ -2724,6 +2734,10 @@ class Kbstat(CurveMixin):
             'Chisq': 'Chisq',
             'p_value': 'p',
         })
+        return self._finish_anova(raw, data_to_use)
+
+    def _finish_anova(self, raw, data_to_use):
+        """Effect sizes and stars for an ANOVA table with Term/DF1/DF2/F/p."""
         # Same count the fit used (n_obs_fit also discounts rows R dropped as
         # missing, which data_to_use still contains).
         n_obs = self.n_obs_fit or len(data_to_use)
@@ -2737,6 +2751,24 @@ class Kbstat(CurveMixin):
         raw['significance'] = raw['p'].apply(self._stars)
         self.anova_table = raw
         return self.anova_table
+
+    def _clda_anova_table(self, method, data_to_use):
+        """anova() for options.baseline, with the same KR fallback."""
+        _dfm = self._df_method()
+        if _dfm:
+            ro.r("emmeans::emm_options(lmer.df = '%s')" % _dfm)
+        try:
+            raw = self._clda_anova(method)
+        except Exception as exc:
+            if _dfm != 'kenward-roger':
+                raise
+            warnings.warn(
+                f"Kenward-Roger could not be computed for this model/dataset "
+                f"({type(exc).__name__}); falling back to Satterthwaite.", stacklevel=2)
+            self._df_runtime = 'satterthwaite'
+            ro.r("emmeans::emm_options(lmer.df = 'satterthwaite')")
+            raw = self._clda_anova('satterthwaite')
+        return self._finish_anova(raw, data_to_use)
 
     def _intercept_only(self) -> bool:
         """No factor and no covariate: the model is y ~ 1, plus any random terms."""
@@ -2960,6 +2992,12 @@ class Kbstat(CurveMixin):
             if self._intercept_only():
                 self._intercept_emm()
             return None
+        if self._clda_active():
+            _dfm = self._df_method()
+            if _dfm:
+                ro.r("emmeans::emm_options(lmer.df = '%s')" % _dfm)
+            self._lift_emm_obs_limits(_dfm)
+            return self._clda_posthoc()
         self.model.set_factors(factors)
         # Override the contr.treatment default that set_factors() hard-codes
         self.model.set_contrasts({f: 'contr.sum' for f in factors})
@@ -3068,6 +3106,8 @@ class Kbstat(CurveMixin):
         _compare_parts). Raises if a factor is named with a reserved word
         ('auto'/'none') or if a listed name is not a fixed-effect factor.
         """
+        if self._clda_active():
+            return self._clda_compare_vars()
         factors = list(self.options.x or [])
         clash = [f for f in factors if str(f).strip().lower() in ('auto', 'none')]
         if clash:
@@ -7373,6 +7413,8 @@ class Kbstat(CurveMixin):
         if self.options.formula:
             return self._formula_with_y(self.options.formula, self.options.y)
         y = self.options.y
+        if self._clda_active():
+            return self._formula_tail(y, self._clda_rhs())
         ia = self.options.interaction
         # 'auto' / 'all' / an integer order resolve to an explicit list of terms,
         # written out with ':' so a single unestimable one can be left out. The
@@ -7974,6 +8016,8 @@ class Kbstat(CurveMixin):
         """
         if self._intercept_only():
             return 'intercept only (no predictors)'
+        if self._clda_active():
+            return self._clda_structure_label()
         labels = []
         r_obj = getattr(self.model, 'r_model', getattr(self.model, 'model_obj', None))
         if r_obj is not None:
@@ -8227,6 +8271,7 @@ class Kbstat(CurveMixin):
         lines += self._offset_note()
         lines.append('')
         lines += self._ordinal_note()
+        lines += self._clda_summary_lines()
 
         # --- Non-convergence, first: everything below rests on the fit ---
         _conv = getattr(getattr(self, 'model', None), 'convergence_problem', None)
@@ -8321,7 +8366,8 @@ class Kbstat(CurveMixin):
         # ANOVA row. Different dependent variables can legitimately differ here,
         # since their missing-value patterns differ.
         _ia_terms, _ia_dropped = self._resolve_interaction()
-        if _ia_terms is not None and len(self._crossed_variables()) > 1:
+        if (_ia_terms is not None and len(self._crossed_variables()) > 1
+                and not self._clda_active()):
             _spec = self.options.interaction
             _asked = ("every estimable interaction" if _spec == 'auto'
                       else "the full factorial" if _spec == 'all'
@@ -8501,16 +8547,23 @@ class Kbstat(CurveMixin):
             lines += ['POST-HOC PAIRWISE COMPARISONS', '-----------------------------']
             _primary = (self._compare_vars() or [None])[0]
             lines += self._posthoc_averaging_lines(_primary)
-            lines += self._posthoc_family_lines(
-                self._posthoc_family_info.get(_primary))
+            if not self._clda_active():      # cLDA: per table, below
+                lines += self._posthoc_family_lines(
+                    self._posthoc_family_info.get(_primary))
             lines += self._posthoc_any_lines(ph)
             lines += [f'  Denominator df method: {self._df_method_label()}']
             lines += self._posthoc_scale_lines()
             lines += self._posthoc_effect_lines(ph)
             lines += ['']
-            _ph_show, _n_blanked = _blank_repeated_contrasts(ph, self.options.x[0]
-                                                            if self.options.x else '')
-            lines += [self._disp_cols(_bounded_p_table(_ph_show)).to_string(index=False), '']
+            if self._clda_active():
+                # Both tables: the group contrast and the change from baseline
+                # answer different questions, and neither is secondary.
+                lines += self._clda_posthoc_summary_lines()
+                _n_blanked = 0
+            else:
+                _ph_show, _n_blanked = _blank_repeated_contrasts(
+                    ph, self.options.x[0] if self.options.x else '')
+                lines += [self._disp_cols(_bounded_p_table(_ph_show)).to_string(index=False), '']
             if _n_blanked:
                 _f = self._disp(self.options.x[0])
                 _by = [self._disp(b) for b in (self.options.x[1:] if self.options.x else [])

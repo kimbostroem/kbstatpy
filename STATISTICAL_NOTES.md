@@ -30,6 +30,7 @@
   - [Overdispersed counts: negative binomial](#overdispersed-counts-negative-binomial)
   - [Successes out of n: `binomial_n` and beta-binomial (Demo 23)](#successes-out-of-n-binomial_n-and-beta-binomial-demo-23)
   - [Ordered categories: the ordinal model (Demo 24)](#ordered-categories-the-ordinal-model-demo-24)
+  - [Randomised pre/post designs: constrained baseline (cLDA) or Time × Group interaction (Demo 27)](#randomised-prepost-designs-constrained-baseline-clda-or-time--group-interaction-demo-27)
   - [Random effects: variance components, tests and per-group estimates (Demo 26)](#random-effects-variance-components-tests-and-per-group-estimates)
   - [Model structure, and why kbstatpy will not pick one for you](#model-structure-and-why-kbstatpy-will-not-pick-one-for-you)
     - [Describing the structure instead of listing the terms](#describing-the-structure-instead-of-listing-the-terms)
@@ -392,6 +393,26 @@ Ratings, pain and effort scales and answers such as "never / sometimes / often" 
 **Diagnostics.** DHARMa cannot simulate from `clmm`, so kbstatpy draws responses from the fitted category probabilities, with the random effects at their conditional modes. `DHARMa::createDHARMa` turns them into quantile residuals with `integerResponse = TRUE`, so discrete data still give uniform residuals under a correct model. The fitted values are the expected categories.
 
 **Not available for ordinal models:** `offset`, `dispersion`, `y_transform`, outlier removal, `model_comparison`, `profile_across`, `ordered` and `curve`. kbstatpy stops with a message instead of ignoring them. `clmm` fits random slopes with their correlations only, so `slope_correlated = False` is refused as well. There are no finite-sample df either: like the other non-normal models, the tests are asymptotic (df = Inf).
+
+### Randomised pre/post designs: constrained baseline (cLDA) or Time × Group interaction (Demo 27)
+
+A trial that randomises subjects to groups, measures them at baseline and then once or more after the intervention can be analysed in two ways. The usual one fits Time × Group: each group has its own baseline mean, and the treatment effect is the interaction, the difference between the groups' changes. Constrained longitudinal data analysis (cLDA; Liang & Zeger 2000, Liu et al. 2009) fits **one baseline mean for all groups** and lets them differ only at the follow-ups:
+
+    y ~ Time + Time:Group        without a Group difference at Time = baseline
+
+`options.baseline = 'Time: pre'` (or `'pre'`) fits it. Written as a formula it has a rank-deficient design that glmmTMB refuses, so kbstatpy fits the equivalent coding with one factor, `cLDA`, whose levels are `pre`, `post:GroupA`, `post:GroupB`, … It spans the same model: estimates, likelihood and every contrast are identical, which the tests check against the factor coded by hand. Time stays in the data, so a random slope on it (`slope = 'Time'`) still works, as do covariates and every family.
+
+**Why the baseline may be shared.** Randomisation makes the groups equal at baseline *in the population*. A difference in the sample is chance, and a model that estimates it spends a parameter on noise. That is the argument for ANCOVA on the baseline over an analysis of change scores (Senn 2006; Vickers & Altman 2001), and cLDA is its mixed-model form. With complete data and one follow-up the two give nearly the same treatment estimate.
+
+**Regression to the mean.** A group that starts worse by chance has, on average, a baseline that was low partly through measurement noise, and noise does not repeat. Its follow-up therefore moves back towards the mean whatever the treatment does. The interaction compares changes, so it credits that movement to the group: a group that starts bad looks as if it improved, and a group that starts good looks as if it got worse. cLDA compares the groups at follow-up and lets the shared baseline absorb the chance difference, in proportion to how strongly baseline and follow-up are correlated. It is also more precise, since it does not estimate a baseline difference that randomisation says is zero.
+
+**Lord's paradox.** The two analyses answer different questions and can disagree, sometimes in sign (Lord 1967). That is not a contradiction. The interaction asks whether the groups changed by different amounts; cLDA (like ANCOVA) asks whether subjects with the same baseline end up differently. **With randomisation the second question is the causal one**, and both estimate the same treatment effect when the baselines really are equal. **Without randomisation** — intact groups, patients against controls, older against younger — the baseline difference is real and part of what is being compared. Constraining it away then biases the result, and cLDA is the wrong model: use the Time × Group interaction.
+
+**Drop-outs.** A subject measured at baseline only still contributes: to the shared baseline mean, and through the random effects to the precision of the rest. cLDA uses every observation under the assumption that the missing follow-ups are missing at random (MAR) given what was observed, the assumption every likelihood-based mixed model makes. ANCOVA on complete cases drops such subjects and, unless they are missing completely at random, is biased where cLDA is not. `Summary.txt` reports how many subjects have a baseline only.
+
+**What kbstatpy reports.** The ANOVA has two rows. *Time* tests change from the common baseline, with the follow-up means averaged over the groups. *Time:Group* tests the group differences at all follow-ups jointly, on (G − 1) × T degrees of freedom for G groups and T follow-ups: the treatment effect. The post-hoc tables give each group contrast at each follow-up (`Posthoc_Group_by_Time`) and each group's change from the shared baseline (`Posthoc_Time_by_Group`), as ratios with CIs under a log or logit link. Both appear in `Summary.txt`. At baseline there is no group comparison, since there is one estimate, and the plots show that one estimate in both groups beside their own raw data.
+
+**When not to use it.** Without randomisation (above). When the "baseline" is already affected by the intervention, for example a measurement taken after assignment. And when the question really is about change itself, for instance whether a waitlist group improves on its own, which the Time × Group table answers directly.
 
 ### Contrast coding: effects coding (`contr.sum`)
 
