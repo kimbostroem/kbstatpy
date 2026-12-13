@@ -184,6 +184,7 @@ class ModelResult:
     formula: str = ''
     anova: object = None          # ANOVA table (DataFrame)
     posthoc: object = None        # post-hoc pairwise table (DataFrame)
+    posthoc_interaction: object = None  # interaction contrasts (DataFrame), or None
     statistics: object = None     # descriptive statistics table (DataFrame)
     vif: object = None            # variance inflation factors of the numeric fixed effects
     summary: str = ''             # human-readable summary text
@@ -269,6 +270,10 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         self.contrasts_table: pd.DataFrame = None
         self.contrasts_by_var: dict = {}   # {factor: contrasts table} per posthoc_compare variable
         self.posthoc_by_var: dict = {}      # {factor: posthoc table} per posthoc_compare variable
+        # Interaction contrasts (differences of differences) of every two-way
+        # interaction of factors, or None; see _interaction_contrasts.
+        self.posthoc_interaction: pd.DataFrame = None
+        self._posthoc_interaction_info: list = []
         # {factor: what posthoc_family did} -- family, cell count and per-cell
         # family sizes, so Summary.txt can state whether the correction could
         # act at all rather than leaving 'pCorr == p' to be read as a defect.
@@ -1903,6 +1908,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 formula=worker._build_formula(),
                 anova=worker.anova_table,
                 posthoc=(worker.posthoc_by_var or None),  # {var: table} per posthoc_compare, or None
+                posthoc_interaction=getattr(worker, 'posthoc_interaction', None),
                 statistics=worker.statistics_table,
                 probabilities=getattr(worker, 'probabilities_table', None),
                 fig_proportions=getattr(worker, 'fig_proportions', None),
@@ -2002,6 +2008,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 formula=worker._build_formula(),
                 anova=worker.anova_table,
                 posthoc=(worker.posthoc_by_var or None),
+                posthoc_interaction=getattr(worker, 'posthoc_interaction', None),
                 statistics=worker.statistics_table,
                 probabilities=getattr(worker, 'probabilities_table', None),
                 fig_proportions=getattr(worker, 'fig_proportions', None),
@@ -2065,6 +2072,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 formula=self._build_formula(),
                 anova=self.anova_table,
                 posthoc=(self.posthoc_by_var or None),  # {var: table} per posthoc_compare, or None
+                posthoc_interaction=getattr(self, 'posthoc_interaction', None),
                 statistics=self.statistics_table,
                 probabilities=getattr(self, 'probabilities_table', None),
                 fig_proportions=getattr(self, 'fig_proportions', None),
@@ -2749,6 +2757,9 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         # missing, which data_to_use still contains).
         n_obs = self.n_obs_fit or len(data_to_use)
         raw['etaSqp'] = _f2eta_sq_p(raw['F'], raw['DF1'], raw['DF2'], n_obs)
+        # Its CI, so that a term that is not significant still says how
+        # large an effect the data are compatible with.
+        _add_eta_ci(raw, n_obs, self.options.alpha)
         # No SMD here: a term is not a difference between two means, and the
         # 2·sqrt(F/df) it used to show is d only for two independent groups. On
         # a within-subject factor it came out near twice d_z (2.71 on the paired
@@ -2874,6 +2885,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                                    t=t, p=p, d=d)
         table = pd.DataFrame([{'Term': '(Intercept)', 'DF1': 1.0, 'DF2': df, 'F': F, 'p': p}])
         table['etaSqp'] = _f2eta_sq_p(table['F'], table['DF1'], table['DF2'], n_obs)
+        _add_eta_ci(table, n_obs, self.options.alpha)
         table['SMD'] = abs(d)
         table['effectSize'] = table['etaSqp'].apply(
             lambda v: _effect_label_eta(v, self.options.effect_labels))
@@ -3077,6 +3089,10 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             _, _, primary_emm = self._pairwise_for(r_obj, factors[0], [])
         self._emm_df = primary_emm
         self.statistics_table = self._build_statistics_table(factors)
+        # Interaction contrasts, unless comparisons are switched off altogether.
+        self.posthoc_interaction = None
+        if compare_vars:
+            self._interaction_contrasts(r_obj)
         return self.posthoc_table
 
     def _resp_emm_arg(self):
@@ -3245,6 +3261,139 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         except Exception:
             pass
         return ct_adj, posthoc_df, emm_df
+
+    def _interaction_terms(self):
+        """The two-way interactions of factors that the ANOVA tests, as (A, B)
+        pairs in the order of options.x. Interactions with a covariate have no
+        levels to contrast, and three-way and higher ones are left out (see
+        _interaction_contrasts)."""
+        if self.anova_table is None or 'Term' not in self.anova_table.columns:
+            return []
+        factors = list(self.options.x or [])
+        pairs = []
+        for term in self.anova_table['Term'].astype(str):
+            parts = term.split(':')
+            if len(parts) == 2 and all(p in factors for p in parts):
+                pairs.append(tuple(sorted(parts, key=factors.index)))
+        return pairs
+
+    def _interaction_contrasts(self, r_obj):
+        """Interaction contrasts -- differences of differences -- for every
+        two-way interaction of factors in the model.
+
+        For each pair of levels (a1, a2) of A and each pair (b1, b2) of B the
+        estimate is (a1 b1 - a2 b1) - (a1 b2 - a2 b2): how much the A contrast
+        changes between b1 and b2 (equally, how much the B contrast changes
+        between a1 and a2). This is emmeans::contrast(emmeans(m, ~ A * B),
+        interaction = "pairwise"), so other factors are averaged over, exactly
+        as the A:B row of the ANOVA averages over them; with 2 x 2 levels the
+        single contrast is that row's test (t^2 = F). Its CI is the interval
+        of the interaction effect itself, which the F test does not give.
+
+        Each term is one family for posthoc_correction (A pairs x B pairs
+        contrasts). diffCI is unadjusted, as in the pairwise tables, and so
+        matches p, not pCorr.
+
+        Three-way and higher interactions are left out: their contrasts are
+        differences of differences of differences, which few readers can
+        interpret, and their number grows multiplicatively. The A:B contrasts
+        within each level of C would answer the usual follow-up question, but
+        they would not be tests of any ANOVA row; the ANOVA's etaSqp CI covers
+        the three-way term itself.
+        """
+        import rpy2.robjects.pandas2ri as p2ri
+        import itertools
+        self.posthoc_interaction = None
+        self._posthoc_interaction_info = []
+        pairs = self._interaction_terms()
+        if r_obj is None or not pairs:
+            return None
+        adj = self.options.posthoc_correction or 'none'
+        link = self._fitted_link() or 'identity'
+        ci_kind = ('' if self.options.y_transform else
+                   'diff' if link == 'identity' else
+                   'ratio' if link in ('log', 'logit') else '')
+        inv = self._inverse_fn
+        ro.globalenv['kbstat_int_model'] = r_obj
+        tables = []
+        for A, B in pairs:
+            try:
+                emm = ro.r(f'emmeans::emmeans(kbstat_int_model, ~ {A} * {B})')
+                lev = {str(k): [str(v) for v in vals]
+                       for k, vals in zip(ro.r('names')(ro.r('levels')(emm)),
+                                          ro.r('levels')(emm))}
+                ct = ro.r('function(e, a) emmeans::contrast(e, interaction = "pairwise", adjust = a)')
+                raw_s = ro.r('summary')(ct(emm, 'none'), infer=ro.BoolVector([True, True]))
+                adj_s = ro.r('summary')(ct(emm, adj), infer=ro.BoolVector([False, True]))
+                raw = p2ri.rpy2py(ro.r('as.data.frame')(raw_s))
+                padj = p2ri.rpy2py(ro.r('as.data.frame')(adj_s))
+                mesg = [str(m) for m in (ro.r('function(s) attr(s, "mesg")')(adj_s) or [])]
+                # Response-scale cell means for diff, averaged like the test.
+                # Labels made character in R: rpy2 would hand factors over as codes.
+                cells = p2ri.rpy2py(ro.r(
+                    f'function(m) {{ d <- as.data.frame(emmeans::emmeans(m, ~ {A} * {B}, '
+                    f'{self._resp_emm_arg()})); d${A} <- as.character(d${A}); '
+                    f'd${B} <- as.character(d${B}); d }}')(r_obj))
+            except Exception as exc:
+                warnings.warn(f'Interaction contrasts for {A}:{B} could not be computed '
+                              f'({type(exc).__name__}: {exc}).', stacklevel=2)
+                continue
+            val_col = next((c for c in ('emmean', 'mean.class', 'rate', 'response', 'prob')
+                            if c in cells.columns), None)
+
+            def cell(a, b):
+                r = cells[(cells[A].astype(str) == a) & (cells[B].astype(str) == b)]
+                if not len(r) or val_col is None:
+                    return np.nan
+                v = float(r.iloc[0][val_col])
+                return float(inv(np.array([v]))[0]) if (inv is not None and self.options.y_transform) else v
+            # emmeans orders pairwise contrasts (1,2), (1,3), ..., (2,3), ...
+            # with A's contrast varying fastest; the rows are rebuilt from
+            # that order rather than parsed from the labels, which glmmTMB
+            # models can return as integer codes.
+            combos = [(a, b) for b in itertools.combinations(lev[B], 2)
+                      for a in itertools.combinations(lev[A], 2)]
+            if len(combos) != len(raw):
+                warnings.warn(f'Interaction contrasts for {A}:{B}: unexpected number of '
+                              'rows from emmeans; skipped.', stacklevel=2)
+                continue
+            lo_c = next((c for c in ('lower.CL', 'asymp.LCL') if c in raw.columns), None)
+            hi_c = next((c for c in ('upper.CL', 'asymp.UCL') if c in raw.columns), None)
+            ratio_c = 't.ratio' if 't.ratio' in raw.columns else 'z.ratio'
+            rows = []
+            for ((a1, a2), (b1, b2)), (_, r), (_, ra) in zip(combos, raw.iterrows(), padj.iterrows()):
+                est, se = float(r['estimate']), float(r['SE'])
+                lo = float(r[lo_c]) if lo_c else np.nan
+                hi = float(r[hi_c]) if hi_c else np.nan
+                row = {'Term': f'{A}:{B}', f'{A}_1': a1, f'{A}_2': a2, f'{B}_1': b1, f'{B}_2': b2,
+                       'diff': (cell(a1, b1) - cell(a2, b1)) - (cell(a1, b2) - cell(a2, b2))}
+                if ci_kind == 'diff':
+                    row['diffCI'] = f'({lo:.3f}, {hi:.3f})'
+                elif ci_kind == 'ratio':
+                    row['ratio'] = float(np.exp(est))
+                    row['ratioCI'] = f'({np.exp(lo):.3f}, {np.exp(hi):.3f})'
+                if ci_kind != 'diff':
+                    # The test is on the model scale; its estimate goes with SE.
+                    row['estimate'] = est
+                p_corr = float(ra['p.value'])
+                row.update({'SE': se, 't': float(r[ratio_c]),
+                            'df': float(r['df']) if 'df' in raw.columns else float('inf'),
+                            'p': float(r['p.value']), 'pCorr': p_corr,
+                            'significance': self._stars(p_corr)})
+                rows.append(row)
+            tables.append(pd.DataFrame(rows))
+            self._posthoc_interaction_info.append(
+                {'term': f'{A}:{B}', 'n': len(rows),
+                 'adjust': next((m for m in mesg if m.startswith('P value adjustment')), '')})
+        if not tables:
+            return None
+        tbl = pd.concat(tables, ignore_index=True)
+        # Factor columns of terms a row does not belong to stay blank.
+        lead = ['Term'] + [c for c in tbl.columns if c.endswith(('_1', '_2'))]
+        tbl = tbl[lead + [c for c in tbl.columns if c not in lead]]
+        tbl[lead] = tbl[lead].fillna('')
+        self.posthoc_interaction = tbl
+        return tbl
 
     def _apply_posthoc_family(self, var, ct_adj, ct_raw, cell_sizes):
         """Re-correct the conditional contrasts over a wider family, per
@@ -4859,6 +5008,9 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                         self._write_posthoc(ph, d, f'Posthoc_{self._safe_name(_compare_label(var))}')
                 else:
                     self._write_posthoc(res.posthoc, d, 'Posthoc')
+            _pi = getattr(res, 'posthoc_interaction', None)
+            if _pi is not None and len(_pi):
+                self._write_posthoc(self._disp_vals(_pi, 'Term'), d, 'Posthoc_interaction')
             if res.statistics is not None:
                 self._write_table(self._disp_cols(res.statistics), d, 'Statistics')
             if getattr(res, 'probabilities', None) is not None:
@@ -4984,7 +5136,9 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
 
     def _write_posthoc(self, posthoc, d, stem):
         ph_df = posthoc.to_pandas() if hasattr(posthoc, 'to_pandas') else posthoc
-        ph_df = self._disp_cols(ph_df)
+        # A copy: _disp_cols returns the table itself when nothing is renamed,
+        # and the rounding below would then round the caller's table in place.
+        ph_df = self._disp_cols(ph_df).copy()
         # p-values keep the full double: rounded to 4 decimals, p = 5e-10 read
         # 0.0000, a value no test produces. Excel's General format shows them
         # as 0.03093 or 4.55E-10. Other numbers are rounded to 3 decimals.
@@ -8482,7 +8636,25 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             at = self.anova_table.to_pandas() if hasattr(self.anova_table, 'to_pandas') else self.anova_table
             lines += ['ANOVA (Type III)', '----------------',
                       _bounded_p_table(self._disp_vals(at, 'Term')).to_string(index=False),
-                      f'  Denominator df method: {self._df_method_label()}', '']
+                      f'  Denominator df method: {self._df_method_label()}']
+            _pct = self._ci_pct()
+            if f'etaSqp_CI{_pct}_lower' in at.columns:
+                _half = f'{self.options.alpha / 2:g}'.lstrip('0')
+                _a = f'{self.options.alpha:g}'.lstrip('0')
+                lines += [
+                    f'  etaSqp_CI{_pct}_lower/upper: two-sided {_pct}% CI of etaSqp (noncentral',
+                    '  F, same df as the test). The upper bound is the largest effect the data',
+                    '  still allow, so a non-significant term is not shown to be zero. The',
+                    f'  interval excludes 0 only when p < {_half}: with {_half} <= p < {_a} it reaches 0',
+                    '  although the term is significant.']
+                _below = (pd.to_numeric(at[f'etaSqp_CI{_pct}_upper'], errors='coerce')
+                          < pd.to_numeric(at['etaSqp'], errors='coerce') - 1e-12)
+                if bool(_below.any()):
+                    lines += [
+                        '  With F near or below 1 the interval can lie below etaSqp: etaSqp is',
+                        '  biased upwards in small samples, the interval is not. Read such a',
+                        '  term as having an effect close to 0.']
+            lines += ['']
 
             # --- The two markers an incomplete design puts in the table ---
             # emmeans::joint_tests prints its own one-line legend for these; that
@@ -8650,6 +8822,8 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                     'are unaffected.',
                     '',
                 ]
+
+        lines += self._interaction_contrast_lines()
 
         # --- What scaling was applied, and what it does not mean ---
         if self._scaled_covariates:
@@ -8868,6 +9042,43 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         lines += _sig_key(self.options.alpha, self.options.alpha_stars) + ['', sep]
 
         return '\n'.join(lines)
+
+    def _interaction_contrast_lines(self):
+        """The Summary.txt block for the interaction contrasts."""
+        tbl = getattr(self, 'posthoc_interaction', None)
+        if tbl is None or not len(tbl):
+            return []
+        info = self._posthoc_interaction_info or []
+        A, B = (info[0]['term'].split(':') if info else ['A', 'B'])
+        a, b = self._disp(A), self._disp(B)
+        lines = ['INTERACTION CONTRASTS (differences of differences)',
+                 '--------------------------------------------------',
+                 f'  Each row is ({a}_1 - {a}_2 at {b}_1) - ({a}_1 - {a}_2 at {b}_2):',
+                 f'  how much the {a} difference changes between the two {b} levels',
+                 '  (equally, how much the second difference changes with the first).',
+                 '  Other factors are averaged over, as in the ANOVA row of the term; with',
+                 '  2 x 2 levels the single contrast is that row\'s test (t^2 = F), and its',
+                 '  CI is the confidence interval of the interaction effect itself.',
+                 '  Each term is one family for the correction.']
+        for i in info:
+            if i.get('adjust'):
+                lines.append(f'  {self._disp(i["term"])}: {i["adjust"]} (pCorr).')
+        if 'diffCI' in tbl.columns:
+            lines.append(f'  diffCI is the unadjusted {self._ci_pct()}% CI; it matches p, not pCorr.')
+        elif 'ratioCI' in tbl.columns:
+            lines.append('  ratio = exp(estimate): a ratio of ratios; ratioCI is unadjusted and '
+                         'matches p, not pCorr.')
+        if 'estimate' in tbl.columns:
+            lines.append('  estimate and SE are on the scale the model is fitted on; diff is '
+                         'the same difference of differences on the response scale.')
+        show = tbl.copy()
+        for c in ('diff', 'ratio', 'estimate', 'SE', 't'):
+            if c in show.columns:
+                show[c] = show[c].astype(float).round(3)
+        lines += ['  Three-way and higher interactions are not broken down; the ANOVA',
+                  '  gives their etaSqp with its CI.', '',
+                  self._disp_cols(_bounded_p_table(self._disp_vals(show, 'Term'))).to_string(index=False), '']
+        return lines
 
     def _effect_label_key(self) -> list:
         """The effectSize labels' ranges, for the measures this Summary uses:
@@ -10198,6 +10409,75 @@ def _f2eta_sq_p(F, df1, df2, n_obs=None):
     if n_obs is not None:
         df2 = df2.where(~np.isinf(df2), other=float(n_obs)) if hasattr(df2, 'where') else (n_obs if np.isinf(df2) else df2)
     return (F * df1) / (F * df1 + df2)
+
+
+def _eta_sq_p_ci(F, df1, df2, n_obs=None, level=0.95):
+    """Two-sided confidence interval of partial eta-squared, per row.
+
+    Inverts the noncentral F distribution: the bounds are the noncentrality
+    parameters lambda under which the observed F sits at the upper and lower
+    (1 - level)/2 quantile, mapped to the eta-squared scale as
+    lambda / (lambda + df2) -- the map that takes lambda = F * df1 to the point
+    estimate. This is R's effectsize::F_to_eta2(..., alternative =
+    "two.sided"), with the same df1/df2 as the F test, so it serves any number
+    of numerator df, multi-df interactions included. A bound whose lambda
+    would have to be negative is 0.
+
+    Two-sided, so that the upper bound says how large an effect the data still
+    allow; effectsize's default is the one-sided interval [lower, 1]. The
+    price: a 95 % interval excludes 0 only when p < .025, so a term with
+    .025 <= p < .05 is significant while its interval reaches 0. The 90 %
+    interval would match the test, and some authors report that instead.
+
+    df2 = Inf (asymptotic tests) is replaced by n_obs, as in _f2eta_sq_p.
+    Returns two arrays (lower, upper); NaN where F or a df is not finite.
+    """
+    from scipy.stats import ncf
+    from scipy.optimize import brentq
+    F = np.atleast_1d(np.asarray(F, dtype=float))
+    df1 = np.broadcast_to(np.asarray(df1, dtype=float), F.shape)
+    df2 = np.broadcast_to(np.asarray(df2, dtype=float), F.shape).copy()
+    if n_obs is not None:
+        df2[np.isinf(df2)] = float(n_obs)
+    alpha = (1.0 - level) / 2.0
+
+    def ncp(f, d1, d2, q):
+        # cdf(f; lambda) falls from cdf(f; 0) towards 0 as lambda grows;
+        # find the lambda where it equals q.
+        if ncf.cdf(f, d1, d2, 0.0) <= q:
+            return 0.0
+        hi = max(1.0, f * d1)
+        while ncf.cdf(f, d1, d2, hi) > q:
+            hi *= 2.0
+            if hi > 1e7:
+                return float('nan')
+        return brentq(lambda lam: ncf.cdf(f, d1, d2, lam) - q, 0.0, hi,
+                      xtol=1e-10, rtol=1e-10)
+
+    lo = np.full(F.shape, np.nan)
+    up = np.full(F.shape, np.nan)
+    for i, (f, d1, d2) in enumerate(zip(F, df1, df2)):
+        if not (np.isfinite(f) and np.isfinite(d1) and np.isfinite(d2)
+                and d1 > 0 and d2 > 0 and f >= 0):
+            continue
+        l_lo, l_up = ncp(f, d1, d2, 1.0 - alpha), ncp(f, d1, d2, alpha)
+        lo[i] = l_lo / (l_lo + d2)
+        up[i] = l_up / (l_up + d2)
+    return lo, up
+
+
+def _add_eta_ci(table, n_obs, alpha=0.05):
+    """Insert etaSqp_CI<level>_lower/upper after etaSqp in an ANOVA table, at
+    the 1 - alpha level of every other interval (CI95 at the default)."""
+    lo, up = _eta_sq_p_ci(pd.to_numeric(table['F'], errors='coerce'),
+                          pd.to_numeric(table['DF1'], errors='coerce'),
+                          pd.to_numeric(table['DF2'], errors='coerce'), n_obs,
+                          level=1 - alpha)
+    pct = f'{(1 - alpha) * 100:.10g}'
+    at = list(table.columns).index('etaSqp') + 1
+    table.insert(at, f'etaSqp_CI{pct}_lower', lo)
+    table.insert(at + 1, f'etaSqp_CI{pct}_upper', up)
+    return table
 
 
 def _f2smd(F, df1, df2, n_obs=None):

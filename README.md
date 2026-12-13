@@ -642,8 +642,9 @@ All files are written into a per-variable subdirectory of `out_dir` (named after
 
 | File | Contents |
 |---|---|
-| `Anova.csv` | Type III ANOVA table with F, df, p, partial η², effect size label. For an intercept-only model, one row: the test of the mean (F = t²) with its Cohen's d |
+| `Anova.csv` | Type III ANOVA table with F, df, p, partial η² with its 95 % CI (`etaSqp_CI95_*`), effect size label. For an intercept-only model, one row: the test of the mean (F = t²) with its Cohen's d |
 | `Posthoc.csv` | Pairwise EMM comparisons: response-scale means and CIs, difference with its 95% CI (`diffCI`; a ratio with `ratioCI` under a log or logit link), t/z, p (raw + corrected), SMD (Cohen's d against the total SD of y), effect size label |
+| `Posthoc_interaction.csv` | Interaction contrasts (differences of differences) of every two-way interaction of factors: for each pair of levels of A and of B, (A₁B₁ − A₂B₁) − (A₁B₂ − A₂B₂) with SE, df, 95 % CI, t, p and `pCorr`, as `emmeans::contrast(interaction = "pairwise")`. In a 2 × 2 design the one contrast is the interaction's test, with the CI of the interaction effect |
 | `Statistics.csv` | Descriptive statistics per group: N, raw mean with its 95% CI (`mean_CI95_*`), SD, SE, median, IQR, and the EMM with its model-based 95% CI (`emm_CI95_*`). With another `alpha`, the CIs are at 1 − `alpha` and the columns named accordingly (`mean_CI90_*`) |
 | `Data.csv` | Copy of the input data as loaded and filtered. With `scale_covariates` on, each scaled covariate appears beside its original as `<name>_scaled` |
 | `Summary.txt` | Human-readable summary: formula, fit stats, ANOVA, post-hoc, and explanatory notes. Its MODEL INFORMATION says where the result came from: kbstatpy version and release date, R and package versions, when it ran, the script, the input file's name with its change date, and the rows `constraints` excluded. For every mixed model also the variance components (on the link scale for a GLMM) and, where the random part is intercepts only and there is a residual to compare with, the ICC, named ICC(1,1), ICC(2,1) or ICC(3,1) to fit the model ([ICC forms](STATISTICAL_NOTES.md#intercept-only-models-the-mean-and-the-icc)) |
@@ -826,6 +827,7 @@ See [STATISTICAL_NOTES.md](STATISTICAL_NOTES.md) for the rationale behind key de
 - **Post-hoc comparisons with emmeans** — marginal means and Holm correction, over a family scope you choose (`posthoc_family`)
 - **Which scale the post-hoc columns are on** — `emm_1`, `emm_2` and `diff` are on the response scale; `t`, `df` and `p` come from the contrast on the link scale, so under a non-identity link `t` is not `diff` over its standard error, and under a decreasing link the two carry opposite signs. `Summary.txt` states this whenever the link is not the identity
 - **Effect size and CI of the difference** — SMD is Cohen's d against the total SD of y, so pairing changes the CI, not d; `diffCI` is unadjusted and goes with `p`, not `pCorr`
+- **Confidence intervals of the ANOVA effects** — the noncentral-F interval of partial η², and the interaction contrasts, so that a non-significant effect still says how large it may be
 - **VIF and multicollinearity** — what VIF measures and when it matters
 - **Constrained baseline (cLDA) or Time × Group** — when a randomised pre/post trial should share one baseline (`baseline`): regression to the mean, Lord's paradox, drop-outs under MAR, and when not to
 - **Curves (SPM1D)** — the model at every point, random field theory for one threshold per curve, and where kbstatpy's mixed models differ from SPM1D's

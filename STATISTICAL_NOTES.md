@@ -41,6 +41,7 @@
   - [Post-hoc comparisons: `emmeans`](#post-hoc-comparisons-emmeans)
     - [What counts as a family (`posthoc_family`)](#what-counts-as-a-family-posthoc_family)
     - [Effect size and CI of the difference](#effect-size-and-ci-of-the-difference)
+    - [Confidence intervals of the ANOVA effects](#confidence-intervals-of-the-anova-effects)
   - [Why estimated marginal means?](#why-estimated-marginal-means)
   - [VIF and multicollinearity](#vif-and-multicollinearity)
   - [Polynomial covariates: centring and lower-order terms](#polynomial-covariates-centring-and-lower-order-terms)
@@ -666,6 +667,20 @@ For a single factor with only two levels there is exactly one pairwise compariso
 Up to 1.40.0 the SMD was `2·|t|/√df`, which is d only for two independent groups. For a within-subject contrast df is about n − 1, so it came out near twice d_z: 2.71 on the paired sleep data, where d = 0.83. The ANOVA table showed the same number and no longer has an SMD column: a term with several levels is not one difference.
 
 `diffCI` is the 95 % CI of the difference, from emmeans (in general the 1 − `alpha` CI, so with `alpha = 0.10` a 90 % CI that excludes 0 exactly when `p` < 0.10). It is **unadjusted**, and so goes with `p`, not `pCorr`. Holm, the default correction, has no compatible interval (emmeans substitutes Bonferroni without saying so), and `posthoc_family` re-corrects the p-values after emmeans, which its adjusted interval would not reflect. Under a log or logit link the contrast is a log ratio, and the table gives `ratio` (emm_1 / emm_2, or the odds ratio) with `ratioCI` instead. Under any other non-identity link, or with `y_transform`, the CI would be on a different scale from `diff` and none is given.
+
+#### Confidence intervals of the ANOVA effects
+
+A test says whether the data are compatible with no effect; it does not say how large an effect they are still compatible with. A non-significant interaction is therefore not evidence that there is none, and the output now gives an interval for every tested effect, so that this can be read off rather than inferred.
+
+**Partial η² of every ANOVA term.** `Anova.csv` has `etaSqp_CI95_lower` and `etaSqp_CI95_upper` (at 1 − `alpha`, named accordingly). The interval inverts the noncentral F distribution: its bounds are the noncentrality parameters λ under which the observed F is the upper and the lower 2.5 % quantile, with the term's own df1 and df2, mapped to η² as λ / (λ + df2). This is `effectsize::F_to_eta2(..., alternative = "two.sided")` in R and works for any df1, so multi-df main effects and interactions included. Where the test is asymptotic (df2 = Inf), df2 is replaced by the number of observations, as for the point estimate, and the interval is as approximate as that is. Three things to know when reading it:
+
+- It is two-sided, so the upper bound is the largest effect the data still allow. effectsize defaults to the one-sided interval [lower, 1], which matches the test but has no upper bound to report.
+- A two-sided 95 % interval excludes 0 only when p < .025. A term with .025 ≤ p < .05 is significant while its interval reaches 0; the 90 % interval would match the test, and some authors report that instead.
+- With F near or below 1 the interval can lie below the point estimate: η² is biased upwards in small samples, the interval is not. Such a term has an effect close to 0.
+
+**Interaction contrasts.** η² says how much variance an interaction accounts for, not what it is. For every two-way interaction of factors, `Posthoc_interaction.csv` gives the interaction contrasts: for each pair of levels of A and each pair of levels of B, (a₁b₁ − a₂b₁) − (a₁b₂ − a₂b₂), the change in the A difference between b₁ and b₂, with SE, df, CI, t, p and `pCorr`. This is `emmeans::contrast(emmeans(m, ~ A * B), interaction = "pairwise")`. Other factors are averaged over, as in the A:B row of the ANOVA, so for 2 × 2 levels the one contrast is that row's test (t² = F, same p) and its CI is the CI of the interaction effect in the units of y. Each term's contrasts form one family for `posthoc_correction`; the CI is unadjusted and goes with `p`, as `diffCI` does. Under a log or logit link the contrast is a log ratio of ratios and the table gives `ratio` and `ratioCI`, with `estimate` and `SE` on the link scale; `diff` is then the difference of differences of the response-scale means, which has no interval of its own.
+
+Three-way and higher interactions are not broken down. Their contrasts are differences of differences of differences, which few readers can interpret, and the alternative, the A:B contrasts within each level of C, would not be the test of any ANOVA row. The three-way term has its η² interval in the ANOVA table; to look inside it, `split` by the third factor. With `baseline` (cLDA) there is no Time × Group interaction to contrast, and no table is written.
 
 ### Why estimated marginal means?
 

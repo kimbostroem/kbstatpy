@@ -1,5 +1,21 @@
 # Changes
 
+## [2.6.0] - 2026-12-13
+
+### Features
+
+- `Anova.csv` and `Summary.txt` give the 95 % CI of partial eta squared for every term (`etaSqp_CI95_lower`, `etaSqp_CI95_upper`), any number of df. Its upper bound says how large an effect a non-significant term still allows.
+- `Posthoc_interaction.csv` and a block in `Summary.txt`: the interaction contrasts (differences of differences) of every two-way interaction of factors, with SE, df, CI, t, p and corrected p. Three-way interactions are not broken down.
+
+### Bugs
+
+- After saving, the post-hoc tables held in memory (`posthoc_table`, `ModelResult.posthoc`) were rounded to 3 decimals. The written files were unaffected.
+
+### Changes
+
+- The eta-squared CI is two-sided, so it excludes 0 only when p < .025: a term with .025 <= p < .05 is significant while its interval reaches 0. With F near 1 or below, the interval can lie below the point estimate, which is biased upwards.
+- In a 2 x 2 design the interaction contrast is the ANOVA's interaction test (same p), and its CI is the CI of the interaction effect in the units of y.
+
 ## [2.5.0] - 2026-12-13
 
 ### Features
