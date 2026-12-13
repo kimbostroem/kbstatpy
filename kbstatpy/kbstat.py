@@ -3282,10 +3282,12 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         two-way interaction of factors in the model.
 
         For each pair of levels (a1, a2) of A and each pair (b1, b2) of B the
-        estimate is (a1 b1 - a2 b1) - (a1 b2 - a2 b2): how much the A contrast
-        changes between b1 and b2 (equally, how much the B contrast changes
-        between a1 and a2). This is emmeans::contrast(emmeans(m, ~ A * B),
-        interaction = "pairwise"), so other factors are averaged over, exactly
+        estimate is (a1 - a2 at b2) - (a1 - a2 at b1): how much the A contrast
+        changes from b1 to b2, so that a positive value is an increase (equally,
+        how much b2 - b1 changes from a2 to a1). The A contrast keeps the
+        direction of the pairwise tables, a1 - a2; B runs forwards, b2 - b1,
+        which is emmeans::contrast(emmeans(m, ~ A * B), interaction =
+        c("pairwise", "revpairwise")). Other factors are averaged over, exactly
         as the A:B row of the ANOVA averages over them; with 2 x 2 levels the
         single contrast is that row's test (t^2 = F). Its CI is the interval
         of the interaction effect itself, which the F test does not give.
@@ -3322,7 +3324,8 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 lev = {str(k): [str(v) for v in vals]
                        for k, vals in zip(ro.r('names')(ro.r('levels')(emm)),
                                           ro.r('levels')(emm))}
-                ct = ro.r('function(e, a) emmeans::contrast(e, interaction = "pairwise", adjust = a)')
+                ct = ro.r('function(e, a) emmeans::contrast(e, interaction = '
+                          'c("pairwise", "revpairwise"), adjust = a)')
                 raw_s = ro.r('summary')(ct(emm, 'none'), infer=ro.BoolVector([True, True]))
                 adj_s = ro.r('summary')(ct(emm, adj), infer=ro.BoolVector([False, True]))
                 raw = p2ri.rpy2py(ro.r('as.data.frame')(raw_s))
@@ -3348,10 +3351,13 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 v = float(r.iloc[0][val_col])
                 return float(inv(np.array([v]))[0]) if (inv is not None and self.options.y_transform) else v
             # emmeans orders pairwise contrasts (1,2), (1,3), ..., (2,3), ...
-            # with A's contrast varying fastest; the rows are rebuilt from
-            # that order rather than parsed from the labels, which glmmTMB
-            # models can return as integer codes.
-            combos = [(a, b) for b in itertools.combinations(lev[B], 2)
+            # but revpairwise ones by the later level: 2-1, 3-1, 3-2, 4-1, ...
+            # (the two agree up to three levels), with A's contrast varying
+            # fastest. The rows are rebuilt from that order rather than parsed
+            # from the labels, which glmmTMB models can return as integer codes.
+            lb = lev[B]
+            b_pairs = [(lb[i], lb[j]) for j in range(1, len(lb)) for i in range(j)]
+            combos = [(a, b) for b in b_pairs
                       for a in itertools.combinations(lev[A], 2)]
             if len(combos) != len(raw):
                 warnings.warn(f'Interaction contrasts for {A}:{B}: unexpected number of '
@@ -3365,8 +3371,11 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 est, se = float(r['estimate']), float(r['SE'])
                 lo = float(r[lo_c]) if lo_c else np.nan
                 hi = float(r[hi_c]) if hi_c else np.nan
+                # The contrast written out, so that a row reads without the
+                # Summary: ASCII only, as Excel misreads a UTF-8 csv without BOM.
                 row = {'Term': f'{A}:{B}', f'{A}_1': a1, f'{A}_2': a2, f'{B}_1': b1, f'{B}_2': b2,
-                       'diff': (cell(a1, b1) - cell(a2, b1)) - (cell(a1, b2) - cell(a2, b2))}
+                       'contrast': f'({a1} - {a2})@{b2} - ({a1} - {a2})@{b1}',
+                       'diff': (cell(a1, b2) - cell(a2, b2)) - (cell(a1, b1) - cell(a2, b1))}
                 if ci_kind == 'diff':
                     row['diffCI'] = f'({lo:.3f}, {hi:.3f})'
                 elif ci_kind == 'ratio':
@@ -3389,7 +3398,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             return None
         tbl = pd.concat(tables, ignore_index=True)
         # Factor columns of terms a row does not belong to stay blank.
-        lead = ['Term'] + [c for c in tbl.columns if c.endswith(('_1', '_2'))]
+        lead = ['Term'] + [c for c in tbl.columns if c.endswith(('_1', '_2'))] + ['contrast']
         tbl = tbl[lead + [c for c in tbl.columns if c not in lead]]
         tbl[lead] = tbl[lead].fillna('')
         self.posthoc_interaction = tbl
@@ -9053,9 +9062,9 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         a, b = self._disp(A), self._disp(B)
         lines = ['INTERACTION CONTRASTS (differences of differences)',
                  '--------------------------------------------------',
-                 f'  Each row is ({a}_1 - {a}_2 at {b}_1) - ({a}_1 - {a}_2 at {b}_2):',
-                 f'  how much the {a} difference changes between the two {b} levels',
-                 '  (equally, how much the second difference changes with the first).',
+                 f'  Each row is ({a}_1 - {a}_2 at {b}_2) - ({a}_1 - {a}_2 at {b}_1),',
+                 f'  as written out in the contrast column: how much the {a} difference',
+                 f'  changes from {b}_1 to {b}_2, so a positive diff is an increase.',
                  '  Other factors are averaged over, as in the ANOVA row of the term; with',
                  '  2 x 2 levels the single contrast is that row\'s test (t^2 = F), and its',
                  '  CI is the confidence interval of the interaction effect itself.',

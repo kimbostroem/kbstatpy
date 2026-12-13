@@ -16,12 +16,19 @@ Two additions are checked here:
 
 2. Posthoc_interaction.csv gives the interaction contrasts (differences of
    differences) of every two-way interaction of factors. Checked against
-   emmeans::contrast(interaction = "pairwise") on the same model, against the
+   emmeans::contrast(interaction = c("pairwise", "revpairwise")) on the same model, against the
    difference of differences of the cell means worked out by hand on
    ToothGrowth, against the ANOVA row in a 2 x 2 design (t^2 = F, same p), and
    for the row order, which is rebuilt rather than parsed from labels: a wrong
    order would attach the right numbers to the wrong levels and still look
    plausible.
+
+3. The sign: each row is (A_1 - A_2 at B_2) - (A_1 - A_2 at B_1), so a
+   positive diff is an increase from B_1 to B_2. 2.6.0 had it the other way
+   round (emmeans' plain "pairwise", B_1 - B_2), which read as a decrease
+   where the difference grew over the days; every number was correct, so only
+   a reader comparing with the plot noticed. The contrast column writes each
+   row out.
 
 If the session-6 cycling data of the M4 course is present on this machine, the
 course's acceptance check runs too; elsewhere it is skipped.
@@ -172,18 +179,23 @@ def test_toothgrowth_known():
     ok_est = ok_se = True
     for r in tbl.itertuples():
         s1, s2, d1, d2 = r.supp_1, r.supp_2, r.dose_1, r.dose_2
-        want = (m[s1, d1] - m[s2, d1]) - (m[s1, d2] - m[s2, d2])
+        want = (m[s1, d2] - m[s2, d2]) - (m[s1, d1] - m[s2, d1])
         ok_est &= abs(r.diff - want) < 1e-6
         ok_se &= abs(r.SE - se) < 1e-6
     check('tooth: diff is the difference of differences of the cell means', ok_est,
           tbl[['supp_1', 'supp_2', 'dose_1', 'dose_2', 'diff']].to_string())
     check('tooth: SE = sqrt(4 MSE / n), unrounded after saving', ok_se, f'{se:.4f}')
     check('tooth: df = N - cells', (tbl['df'] == 54).all())
-    # A known number: OJ - VC shrinks from 5.25 at low dose to -0.08 at high.
+    # A known number: OJ - VC shrinks from 5.25 at low dose to -0.08 at high,
+    # a decrease of 5.33.
     lh = tbl[(tbl.dose_1 == 'low') & (tbl.dose_2 == 'high')]
     sign = 1 if lh.iloc[0].supp_1 == 'OJ' else -1
-    check('tooth: (OJ - VC | low) - (OJ - VC | high) = 5.33',
-          abs(sign * float(lh.iloc[0]['diff']) - 5.33) < 1e-9, lh.iloc[0]['diff'])
+    check('tooth: (OJ - VC | high) - (OJ - VC | low) = -5.33',
+          abs(sign * float(lh.iloc[0]['diff']) + 5.33) < 1e-9, lh.iloc[0]['diff'])
+    r = lh.iloc[0]
+    check('tooth: contrast column writes the row out',
+          r['contrast'] == f'({r.supp_1} - {r.supp_2})@high - ({r.supp_1} - {r.supp_2})@low',
+          r['contrast'])
     lo, hi = (float(v) for v in tbl.iloc[0]['diffCI'].strip('()').split(','))
     check('tooth: diffCI brackets diff', lo < tbl.iloc[0]['diff'] < hi)
     files = os.listdir(os.path.join(OUT, 'tooth', 'len'))
@@ -205,9 +217,10 @@ def test_against_emmeans():
     ro.globalenv['m_tst'] = r_model(k)
     ref = ro.r('''local({
         e <- emmeans::emmeans(m_tst, ~ Variety * Nitrogen)
-        c0 <- emmeans::contrast(e, interaction = "pairwise", adjust = "none")
+        ia <- c("pairwise", "revpairwise")
+        c0 <- emmeans::contrast(e, interaction = ia, adjust = "none")
         s <- as.data.frame(summary(c0, infer = c(TRUE, TRUE)))
-        s$padj <- as.data.frame(emmeans::contrast(e, interaction = "pairwise",
+        s$padj <- as.data.frame(emmeans::contrast(e, interaction = ia,
                                                   adjust = "holm"))$p.value
         s$lab1 <- as.character(s[[1]]); s$lab2 <- as.character(s[[2]])
         s[, c("lab1", "lab2", "estimate", "SE", "df", "lower.CL", "upper.CL", "p.value", "padj")]
@@ -215,7 +228,7 @@ def test_against_emmeans():
     import rpy2.robjects.pandas2ri as p2ri
     ref = p2ri.rpy2py(ref).reset_index(drop=True)
     labels = [f'{a} - {b}' for a, b in zip(tbl['Variety_1'], tbl['Variety_2'])]
-    labels2 = [f'{a} - {b}' for a, b in zip(tbl['Nitrogen_1'], tbl['Nitrogen_2'])]
+    labels2 = [f'{b} - {a}' for a, b in zip(tbl['Nitrogen_1'], tbl['Nitrogen_2'])]
     check('oats: level labels in emmeans order',
           labels == list(ref['lab1']) and labels2 == list(ref['lab2']),
           f'{labels[:3]} vs {list(ref["lab1"])[:3]}')
@@ -234,8 +247,8 @@ def test_against_emmeans():
                            'd$Variety <- as.character(d$Variety); d$Nitrogen <- as.character(d$Nitrogen); d }')(
         r_model(k)))
     g = emm.set_index(['Variety', 'Nitrogen'])['emmean']
-    ok = all(abs(r.diff - ((g[r.Variety_1, r.Nitrogen_1] - g[r.Variety_2, r.Nitrogen_1])
-                           - (g[r.Variety_1, r.Nitrogen_2] - g[r.Variety_2, r.Nitrogen_2]))) < 1e-8
+    ok = all(abs(r.diff - ((g[r.Variety_1, r.Nitrogen_2] - g[r.Variety_2, r.Nitrogen_2])
+                           - (g[r.Variety_1, r.Nitrogen_1] - g[r.Variety_2, r.Nitrogen_1]))) < 1e-8
              for r in tbl.itertuples())
     check('oats: each diff belongs to its levels', ok)
 
@@ -299,33 +312,42 @@ def test_log_link():
           f'{r["p"]} vs {float(a["p"])}')
 
 
-CYCLING = ('/Users/kbostroem/sciebo/WagnerLab_Lehre/MSc/M4 Analysis of Complex Datasets/'
-           '2026_2/Sessions/06 Repeated measures/Hands-on/cycling_real.csv')
+COURSE = ('/Users/kbostroem/sciebo/WagnerLab_Lehre/MSc/M4 Analysis of Complex Datasets/'
+          '2026_2/Sessions/')
+CYCLING = {
+    # The M4 session-6 example: not significant, yet an effect of up to
+    # 8.7 min is compatible with the data.
+    'real': (COURSE + '06 Repeated measures/Hands-on/cycling_real.csv',
+             4.063, (-0.557, 8.683), 0.0820),
+    'sim': (COURSE + '04 Several levels/Hands-on/cycling.csv',
+            4.099, (0.626, 7.572), None),
+}
 
 
 def test_cycling_acceptance():
-    """The M4 session-6 example: not significant, yet an effect of up to
-    8.7 min is compatible with the data."""
-    if not os.path.exists(CYCLING):
-        print('SKIP cycling: course data not on this machine')
-        return
-    k = run(CYCLING, 'time', 'condition, day', 'subject',
-            constraints='condition != "extended" & day in ["D1", "D4"]',
-            save=True, sub='cycling')   # constraints are applied by run()
-    r = k.posthoc_interaction.iloc[0]
-    # The sign depends on the level order; compare the positive version.
-    sgn = 1 if r['diff'] > 0 else -1
-    lo, hi = sorted(sgn * float(v) for v in r['diffCI'].strip('()').split(','))
-    a = k.anova_table.set_index('Term').loc['condition:day']
-    check('cycling: |diff| = 4.063, SE 2.239, df 24',
-          abs(abs(r['diff']) - 4.0633) < 1e-3 and abs(r['SE'] - 2.2386) < 1e-3
-          and abs(r['df'] - 24) < 1e-9, f"{r['diff']}, {r['SE']}, {r['df']}")
-    check('cycling: CI about (-0.56, 8.68) for the positive contrast',
-          abs(lo + 0.557) < 2e-3 and abs(hi - 8.683) < 2e-3, f'({lo}, {hi})')
-    check('cycling: p = 0.082 = ANOVA p', abs(r['p'] - float(a['p'])) < 1e-8
-          and abs(r['p'] - 0.0820) < 1e-3, r['p'])
-    check('cycling: etaSqp CI reaches 0', float(a['etaSqp_CI95_lower']) == 0.0
-          and 0.3 < float(a['etaSqp_CI95_upper']) < 0.45, a['etaSqp_CI95_upper'])
+    """restricted - normal grows from D1 to D4: a positive contrast."""
+    for name, (path, est, (lo, hi), p) in CYCLING.items():
+        if not os.path.exists(path):
+            print(f'SKIP cycling {name}: course data not on this machine')
+            continue
+        k = run(path, 'time', 'condition, day', 'subject',
+                constraints='condition != "extended" & day in ["D1", "D4"]',
+                save=True, sub=f'cycling_{name}')   # constraints are applied by run()
+        r = k.posthoc_interaction.iloc[0]
+        a = k.anova_table.set_index('Term').loc['condition:day']
+        clo, chi = (float(v) for v in r['diffCI'].strip('()').split(','))
+        check(f'cycling {name}: contrast reads as the increase D1 -> D4',
+              r['contrast'] == '(restricted - normal)@D4 - (restricted - normal)@D1',
+              r['contrast'])
+        check(f'cycling {name}: diff = +{est}, CI ({lo}, {hi})',
+              abs(r['diff'] - est) < 1e-3 and abs(clo - lo) < 1e-3 and abs(chi - hi) < 1e-3,
+              f"{r['diff']:.4f} {r['diffCI']}")
+        check(f'cycling {name}: t > 0, df 24, p = ANOVA p',
+              r['t'] > 0 and abs(r['df'] - 24) < 1e-9 and abs(r['p'] - float(a['p'])) < 1e-8
+              and (p is None or abs(r['p'] - p) < 1e-3), f"t={r['t']:.3f} p={r['p']:.4f}")
+        if name == 'real':
+            check('cycling real: etaSqp CI reaches 0', float(a['etaSqp_CI95_lower']) == 0.0
+                  and 0.3 < float(a['etaSqp_CI95_upper']) < 0.45, a['etaSqp_CI95_upper'])
 
 
 if __name__ == '__main__':

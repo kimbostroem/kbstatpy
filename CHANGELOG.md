@@ -1,5 +1,15 @@
 # Changes
 
+## [2.6.1] - 2026-12-13
+
+### Bugs
+
+- **The interaction contrasts of 2.6.0 had the opposite sign:** each row was the first factor's difference at B_1 minus that at B_2, so a growing difference read as negative. **Regenerate any 2.6.0 `Posthoc_interaction.csv`:** `diff`, `diffCI` and `t` change sign (a ratio becomes its reciprocal); p, pCorr and the ANOVA are unaffected.
+
+### Changes
+
+- Each row of `Posthoc_interaction.csv` is now (A_1 - A_2 at B_2) - (A_1 - A_2 at B_1): a positive `diff` is an increase from B_1 to B_2. A new `contrast` column writes each row out, e.g. `(restricted - normal)@D4 - (restricted - normal)@D1`.
+
 ## [2.6.0] - 2026-12-13
 
 ### Features
