@@ -214,8 +214,11 @@ class KbstatOptions:
     # ANCOVA on the baseline, which keeps subjects measured at baseline only.
     # Anova: Time (change from the common baseline) and Time:Group (group
     # differences at follow-up); post-hoc: each group contrast at each
-    # follow-up and each group's change from baseline. Needs exactly two
-    # factors in x; see STATISTICAL_NOTES.md for when it is the right model.
+    # follow-up and each group's change from baseline. A further factor in x
+    # (x = 'Time, Group, Joint') is a stratum: a common baseline within each
+    # of its levels. The group is the factor that does not vary within
+    # subjects; name it if that is ambiguous: 'Time: pre; group: Group'.
+    # See STATISTICAL_NOTES.md for when it is the right model.
     # '' (default) = off, the ordinary Time x Group model.
     baseline: str = ''
     # Random-effect correlation structure for the slopes. Accepts True, False, or

@@ -279,7 +279,7 @@ def refused(name, needle, **kw):
 refused('level not in the data', "has no level 'baseline'", baseline='Time: baseline')
 refused('level in no factor', "no factor in x has the level 'T0'", baseline='T0')
 refused('factor not in x', "is not one of the factors in x", baseline='Visit: pre')
-refused('three factors', 'exactly two factors in x', x='Time, Group, Trial')
+refused('one factor', 'at least two factors in x', x='Time')
 refused('explicit formula', 'options.formula', formula='RT ~ Time * Group + (1 | Subject)')
 D5 = D1.copy()
 D5['Group'] = np.where(D5.Group == 'Waitlist', 'pre', 'post')

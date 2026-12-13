@@ -15,6 +15,15 @@ factor spans exactly the same column space, so estimates, likelihood and every
 contrast are those of the constrained model. Time itself stays in the data,
 so a random slope on it (options.slope) is unaffected.
 
+Further factors in x (strata), e.g. x = 'Time, Group, Joint' with Joint
+measured within subjects: the baseline is common to the groups WITHIN each
+stratum level, and the groups may differ at follow-up differently in each.
+The cells are then  pre:ankle, pre:hip, ..., post:A:ankle, ...  -- the model
+y ~ Time*Joint + Time:Group + Time:Group:Joint, with neither a Group main
+effect nor Group:Joint. The group factor is the factor besides Time that does
+not vary within subjects; when that is not unique it is named,
+'Time: pre; group: Group'.
+
 Everything a reader sees is translated back to Time and Group: the Anova
 rows, the post-hoc tables, the EMM grid behind the plots (where both groups
 show the one baseline estimate). Mixed into Kbstat; kbstat.py calls the hooks
@@ -81,20 +90,35 @@ class CldaMixin:
         if not isinstance(spec, str):
             raise ValueError(f"options.baseline must be a string such as 'Time: pre' "
                              f"(got {spec!r}).")
-        factor, sep, level = spec.partition(':')
+        parts = [p.strip() for p in spec.split(';')]
+        named_group = ''
+        for extra in parts[1:]:
+            key, sep, val = extra.partition(':')
+            if not (sep and key.strip().lower() == 'group' and val.strip()):
+                raise ValueError(
+                    f"options.baseline = {spec!r}: after ';' only 'group: <factor>' "
+                    f"is understood, e.g. 'Time: pre; group: Group'.")
+            named_group = val.strip()
+        factor, sep, level = parts[0].partition(':')
         factor, level = (factor.strip(), level.strip()) if sep else ('', factor.strip())
         if not level:
             raise ValueError(f"options.baseline = {spec!r} names no level; write it as "
                              f"'Time: pre' or just 'pre'.")
         x = list(o.x or [])
-        if len(x) != 2:
+        if len(x) < 2:
             raise ValueError(
-                f"options.baseline (cLDA) needs exactly two factors in x, the time "
+                f"options.baseline (cLDA) needs at least two factors in x, the time "
                 f"factor and the group factor, e.g. x = 'Time, Group' (got x = {x}). "
-                f"Further variables go in options.covariate.")
+                f"Numeric variables go in options.covariate.")
         if factor and factor not in x:
             raise ValueError(f"options.baseline = {spec!r}: {factor!r} is not one of "
                              f"the factors in x = {x}.")
+        if named_group and named_group not in x:
+            raise ValueError(f"options.baseline = {spec!r}: the group factor "
+                             f"{named_group!r} is not one of the factors in x = {x}.")
+        if named_group and named_group == factor:
+            raise ValueError(f"options.baseline = {spec!r}: the group factor cannot be "
+                             f"the time factor {factor!r}.")
         clash = {
             'formula': "cLDA writes its own fixed effects; drop options.formula and "
                        "set x, id and slope instead",
@@ -116,9 +140,11 @@ class CldaMixin:
         if not (isinstance(ia, str) and ia in ('auto', 'all', '')) and ia not in ([], None):
             warnings.warn(
                 f"options.interaction = {ia!r} is ignored with options.baseline: the "
-                "cLDA model is y ~ Time + Time:Group with a common baseline.",
+                "cLDA model is y ~ Time + Time:Group (times any further factor) "
+                "with a common baseline.",
                 stacklevel=3)
-        self._clda = {'spec': spec, 'factor': factor, 'level': level}
+        self._clda = {'spec': spec, 'factor': factor, 'level': level,
+                      'named_group': named_group}
 
     # --------------------------------------------------------------------- data
     def _apply_clda(self):
@@ -166,10 +192,15 @@ class CldaMixin:
                     f"ambiguous. Write it as '{having[0]}: {c['level']}' (or "
                     f"'{having[1]}: {c['level']}').")
             time = having[0]
-        group = next(v for v in x if v != time)
         base = c['level']
+        groups = self._id_groups() if hasattr(self, '_id_groups') else []
+        subj = groups[0] if groups and groups[0] in d.columns else None
+        group = self._clda_resolve_group(time, x, subj)
+        strata = [v for v in x if v not in (time, group)]
         t_levels = _levels(time)
         g_levels = _levels(group)
+        s_levels = [_levels(v) for v in strata]
+        w_combos = list(itertools.product(*s_levels))
         follow = [t for t in t_levels if t != base]
         if not follow:
             raise ValueError(f"options.baseline: {time!r} has no level besides the "
@@ -179,34 +210,78 @@ class CldaMixin:
                              f"one level; cLDA compares two or more groups.")
         t_str = d[time].astype(str)
         g_str = d[group].astype(str)
+        w_str = None
+        for v in strata:
+            w_str = d[v].astype(str) if w_str is None else w_str + ':' + d[v].astype(str)
+
+        def _lab(t, g, w):
+            core = t if t == base else f'{t}:{g}'
+            return core + ''.join(f':{lv}' for lv in w)
         label = np.where(t_str == base, base, t_str + ':' + g_str)
-        cells = [base] + [f'{t}:{g}' for t in follow for g in g_levels]
+        if w_str is not None:
+            label = pd.Series(label, index=d.index) + ':' + w_str
+            label = label.to_numpy()
+        cells = ([_lab(base, None, w) for w in w_combos]
+                 + [_lab(t, g, w) for t in follow for g in g_levels for w in w_combos])
         present = set(label)
         empty = [cl for cl in cells if cl not in present]
         if empty:
             warnings.warn(f"options.baseline: no observations for {empty}; those "
-                          f"follow-up cells are left out of the cLDA model.", stacklevel=3)
+                          f"cells are left out of the cLDA model.", stacklevel=3)
         cells = [cl for cl in cells if cl in present]
         self.data[CLDA_COL] = pd.Categorical(label, categories=cells)
-        # The follow-up cell of each (time, group), for translating back.
+        # The cLDA cell of each (time, group, stratum), for translating back;
+        # every group maps to the one baseline cell of its stratum.
         cell_of = {}
         for t in t_levels:
             for g in g_levels:
-                lab = base if t == base else f'{t}:{g}'
-                if lab in present:
-                    cell_of[(t, g)] = lab
+                for w in w_combos:
+                    lab = _lab(t, g, w)
+                    if lab in present:
+                        cell_of[(t, g, w)] = lab
         # Subjects measured only at baseline: they enter the baseline mean (and
         # the random part), which is the point of fitting them at all.
         base_only = None
-        groups = self._id_groups() if hasattr(self, '_id_groups') else []
-        subj = groups[0] if groups and groups[0] in d.columns else None
         if subj is not None:
             nonbase = d.loc[t_str != base, subj].astype(str).unique()
             allsub = d[subj].astype(str).unique()
             base_only = int(len(set(allsub) - set(nonbase)))
         c.update(time=time, group=group, base=base, follow=follow,
-                 t_levels=t_levels, g_levels=g_levels, cells=cells,
+                 t_levels=t_levels, g_levels=g_levels, strata=strata,
+                 s_levels=s_levels, w_combos=w_combos, cells=cells,
                  cell_of=cell_of, subject=subj, base_only=base_only, built=True)
+
+    def _clda_resolve_group(self, time, x, subj):
+        """The randomised factor: named, the only other one, or inferred.
+
+        With more than two factors the group is the one that never varies
+        within a subject -- randomisation assigns a subject to one group, while
+        a stratum such as a joint or a task is measured within subjects. A
+        second between-subject factor (sex, site) makes that ambiguous, and so
+        does the absence of a subject id; then it must be named.
+        """
+        c = self._clda
+        others = [v for v in x if v != time]
+        if c.get('named_group'):
+            return c['named_group']
+        if len(others) == 1:
+            return others[0]
+        hint = (f"Name it: options.baseline = '{time}: {c['level']}; group: "
+                f"<factor>'.")
+        if subj is None:
+            raise ValueError(f"options.baseline: with the factors {others} besides "
+                             f"{time!r}, the group factor is the one that does not vary "
+                             f"within subjects, which needs options.id. {hint}")
+        d = self.data
+        between = [v for v in others
+                   if (d.groupby(d[subj].astype(str), observed=True)[v]
+                       .nunique(dropna=True) <= 1).all()]
+        if len(between) != 1:
+            which = ('none of them is' if not between
+                     else f"{' and '.join(map(repr, between))} all are")
+            raise ValueError(f"options.baseline: of {others}, {which} constant within "
+                             f"{subj!r}, so the group factor is ambiguous. {hint}")
+        return between[0]
 
     def _clda_rhs(self):
         """Fixed part of the formula: the cLDA factor plus covariates."""
@@ -233,48 +308,129 @@ class CldaMixin:
         lv = ro.r('function(m) levels(emmeans::emmeans(m, ~ cLDA))[[1]]')(r_obj)
         self._clda_r_levels = [str(v) for v in lv]
 
-    def _clda_group_pairs(self, t):
-        """Pairwise group contrasts at follow-up t: [(label, weights)]."""
+    def _clda_group_pairs(self, t, w=()):
+        """Pairwise group contrasts at follow-up t in stratum w."""
         c = self._clda
-        gs = [g for g in c['g_levels'] if (t, g) in c['cell_of']]
-        return [(f'{a} - {b}', {c['cell_of'][(t, a)]: 1.0, c['cell_of'][(t, b)]: -1.0})
+        gs = [g for g in c['g_levels'] if (t, g, w) in c['cell_of']]
+        return [(f'{a} - {b}', {c['cell_of'][(t, a, w)]: 1.0, c['cell_of'][(t, b, w)]: -1.0})
                 for a, b in itertools.combinations(gs, 2)]
 
-    def _clda_time_pairs(self, g):
-        """Pairwise time contrasts within group g, the baseline shared."""
+    def _clda_time_pairs(self, g, w=()):
+        """Pairwise time contrasts within group g in stratum w, the baseline shared."""
         c = self._clda
-        ts = [t for t in c['t_levels'] if (t, g) in c['cell_of']]
-        return [(f'{a} - {b}', {c['cell_of'][(a, g)]: 1.0, c['cell_of'][(b, g)]: -1.0})
+        ts = [t for t in c['t_levels'] if (t, g, w) in c['cell_of']]
+        return [(f'{a} - {b}', {c['cell_of'][(a, g, w)]: 1.0, c['cell_of'][(b, g, w)]: -1.0})
                 for a, b in itertools.combinations(ts, 2)]
 
     # -------------------------------------------------------------------- anova
+    def _clda_strata_contrasts(self, subset):
+        """Contrasts over the stratum cells for the factors in `subset`.
+
+        Each is a weight per stratum combination w: for a factor in the subset
+        level j against its first level (+1, -1), for a factor outside it the
+        average over its levels. The empty subset is the plain average. Any
+        full-rank set of contrasts gives the same joint test; these keep the
+        labels readable.
+        """
+        c = self._clda
+        S, L = c['strata'], c['s_levels']
+        out = []
+        for js in itertools.product(*[range(1, len(L[i])) for i in subset]):
+            jmap = dict(zip(subset, js))
+            cw = {}
+            for w in c['w_combos']:
+                val = 1.0
+                for i, lv in enumerate(w):
+                    if i in jmap:
+                        k = L[i].index(lv)
+                        val *= 1.0 if k == jmap[i] else (-1.0 if k == 0 else 0.0)
+                    else:
+                        val /= len(L[i])
+                if val:
+                    cw[w] = val
+            label = ', '.join(f'{S[i]} {L[i][j]} - {L[i][0]}' for i, j in jmap.items())
+            out.append((label, cw))
+        return out
+
     def _clda_anova(self, method):
-        """Wald tests of the two cLDA hypotheses, in the shape of anova()'s table.
+        """Wald tests of the cLDA hypotheses, in the shape of anova()'s table.
 
         Time      : no change from the common baseline at any follow-up, the
                     follow-up means averaged over the groups with equal weight
                     (df = number of follow-ups).
         Time:Group: no group difference at any follow-up (df = (G - 1) x
                     follow-ups) -- the treatment effect, the ANCOVA question.
+        With strata, each is averaged over them, and is joined by its
+        interaction with every set of strata (Time:Joint, Time:Group:Joint),
+        and by the strata's own terms (Joint), averaged over time and group.
+        There is no Group term nor Group:stratum: the groups are not compared
+        at baseline, so they have no difference that does not involve time.
         """
         c = self._clda
         self._clda_prepare()
+        cell_of, base, gl = c['cell_of'], c['base'], c['g_levels']
+        nT = len(c['t_levels'])
+
+        def _add(w, cell, v):
+            w[cell] = w.get(cell, 0.0) + v
+
+        def _sfx(lab):
+            return f' ({lab})' if lab else ''
+        subsets = [list(sub) for k in range(len(c['strata']) + 1)
+                   for sub in itertools.combinations(range(len(c['strata'])), k)]
+
+        def _name(*parts):
+            return ':'.join(parts)
+        terms = []
+        for sub in subsets:                       # stratum main effects
+            if not sub:
+                continue
+            pairs = []
+            for lab, cw in self._clda_strata_contrasts(sub):
+                if any((base, gl[0], wc) not in cell_of for wc in cw):
+                    continue
+                w = {}
+                for wc, v in cw.items():
+                    _add(w, cell_of[(base, gl[0], wc)], v / nT)
+                    for t in c['follow']:
+                        gs = [g for g in gl if (t, g, wc) in cell_of]
+                        for g in gs:
+                            _add(w, cell_of[(t, g, wc)], v / nT / len(gs))
+                pairs.append((lab, w))
+            terms.append((_name(*[c['strata'][i] for i in sub]), pairs))
+        time_terms = []
+        for sub in subsets:                       # Time and Time:strata
+            pairs = []
+            for t in c['follow']:
+                for lab, cw in self._clda_strata_contrasts(sub):
+                    if any((base, gl[0], wc) not in cell_of for wc in cw):
+                        continue
+                    w = {}
+                    for wc, v in cw.items():
+                        gs = [g for g in gl if (t, g, wc) in cell_of]
+                        for g in gs:
+                            _add(w, cell_of[(t, g, wc)], v / len(gs))
+                        _add(w, cell_of[(base, gl[0], wc)], -v)
+                    pairs.append((f'{t} - {base}' + _sfx(lab), w))
+            time_terms.append((_name(c['time'], *[c['strata'][i] for i in sub]), pairs))
+        group_terms = []
+        for sub in subsets:                       # Time:Group and Time:Group:strata
+            pairs = []
+            for t in c['follow']:
+                for g in gl[1:]:
+                    for lab, cw in self._clda_strata_contrasts(sub):
+                        if any((t, g, wc) not in cell_of or (t, gl[0], wc) not in cell_of
+                               for wc in cw):
+                            continue
+                        w = {}
+                        for wc, v in cw.items():
+                            _add(w, cell_of[(t, g, wc)], v)
+                            _add(w, cell_of[(t, gl[0], wc)], -v)
+                        pairs.append((f'{t}: {g} - {gl[0]}' + _sfx(lab), w))
+            group_terms.append((_name(c['time'], c['group'],
+                                      *[c['strata'][i] for i in sub]), pairs))
         rows = []
-        time_pairs = []
-        for t in c['follow']:
-            gs = [g for g in c['g_levels'] if (t, g) in c['cell_of']]
-            w = {c['cell_of'][(t, g)]: 1.0 / len(gs) for g in gs}
-            w[c['base']] = w.get(c['base'], 0.0) - 1.0
-            time_pairs.append((f'{t} - {c["base"]}', w))
-        group_pairs = []
-        for t in c['follow']:
-            gs = [g for g in c['g_levels'] if (t, g) in c['cell_of']]
-            for g in gs[1:]:
-                group_pairs.append((f'{t}: {g} - {gs[0]}',
-                                    {c['cell_of'][(t, g)]: 1.0,
-                                     c['cell_of'][(t, gs[0])]: -1.0}))
-        for term, pairs in ((c['time'], time_pairs),
-                            (f"{c['time']}:{c['group']}", group_pairs)):
+        for term, pairs in [time_terms[0]] + terms + time_terms[1:] + group_terms:
             if not pairs:
                 continue
             jt = self._clda_run(pairs, joint=True)
@@ -289,15 +445,19 @@ class CldaMixin:
 
     # ------------------------------------------------------------------ posthoc
     def _clda_compare_vars(self):
-        """posthoc_compare in cLDA mode: entries 'Group | Time', 'Time | Group'.
+        """posthoc_compare in cLDA mode: entries 'Group | Time', 'Time | Group'
+        (with strata, 'Group | Time * Joint' and 'Time | Group * Joint').
 
         'auto' gives both, the group contrast first since it is the result the
         design exists for. A factor named on its own means its cLDA entry.
         """
         c = self._clda
-        time = c.get('time') or c['factor'] or self.options.x[0]
-        group = c.get('group') or next(v for v in self.options.x if v != time)
-        entries = {group: f'{group} | {time}', time: f'{time} | {group}'}
+        x = list(self.options.x)
+        time = c.get('time') or c['factor'] or x[0]
+        group = c.get('group') or c.get('named_group') or next(v for v in x if v != time)
+        strata = c.get('strata', [v for v in x if v not in (time, group)])
+        entries = {group: f"{group} | {' * '.join([time] + strata)}",
+                   time: f"{time} | {' * '.join([group] + strata)}"}
         spec = str(self.options.posthoc_compare or '').strip()
         low = spec.lower()
         if low in ('', 'none'):
@@ -307,6 +467,11 @@ class CldaMixin:
         out = []
         for part in (p.strip() for p in spec.split(',') if p.strip()):
             var = part.partition('|')[0].strip()
+            if var in strata:
+                raise ValueError(f"options.posthoc_compare entry {part!r}: with "
+                                 f"options.baseline the strata {strata} are not compared "
+                                 f"themselves; the comparisons are of {group!r} or "
+                                 f"{time!r}, within each {var!r} level.")
             if var not in entries:
                 raise ValueError(f"options.posthoc_compare entry {part!r}: with "
                                  f"options.baseline the comparisons are of "
@@ -325,17 +490,23 @@ class CldaMixin:
         return self._clda_expand(emm), emm
 
     def _clda_expand(self, df):
-        """Rows by cLDA cell -> rows by (Time, Group), in front, the cLDA
+        """Rows by cLDA cell -> rows by the factors of x, in front, the cLDA
         column dropped; a baseline row is repeated for every group."""
         c = self._clda
         cell = df[CLDA_COL].astype(str)
         parts = []
-        for (t, g), lab in c['cell_of'].items():
+        for (t, g, w), lab in c['cell_of'].items():
             sub = df[cell == lab].drop(columns=[CLDA_COL]).copy()
+            for v, lv in reversed(list(zip(c['strata'], w))):
+                sub.insert(0, v, lv)
             sub.insert(0, c['group'], g)
             sub.insert(0, c['time'], t)
             parts.append(sub)
-        return pd.concat(parts, ignore_index=True) if parts else df
+        if not parts:
+            return df
+        out = pd.concat(parts, ignore_index=True)
+        x = [v for v in self.options.x if v in out.columns]
+        return out[x + [col for col in out.columns if col not in x]]
 
     def _clda_posthoc(self):
         """Fill the post-hoc attributes posthoc() would, from cLDA contrasts."""
@@ -351,9 +522,13 @@ class CldaMixin:
         for entry in self._clda_compare_vars():
             var = entry.partition('|')[0].strip()
             if var == c['group']:
-                by, cells = c['time'], [(t, self._clda_group_pairs(t)) for t in c['follow']]
+                by = [c['time']] + c['strata']
+                cells = [((t,) + w, self._clda_group_pairs(t, w))
+                         for t in c['follow'] for w in c['w_combos']]
             else:
-                by, cells = c['group'], [(g, self._clda_time_pairs(g)) for g in c['g_levels']]
+                by = [c['group']] + c['strata']
+                cells = [((g,) + w, self._clda_time_pairs(g, w))
+                         for g in c['g_levels'] for w in c['w_combos']]
             adj_parts, raw_parts = [], []
             for lvl, pairs in cells:
                 if not pairs:
@@ -362,7 +537,8 @@ class CldaMixin:
                 cr = self._clda_run(pairs, adjust='none')
                 for dfc in (ca, cr):
                     dfc['contrast'] = [p[0] for p in pairs]
-                    dfc[by] = lvl
+                    for col, val in zip(by, lvl):
+                        dfc[col] = val
                 adj_parts.append(ca)
                 raw_parts.append(cr)
             if not adj_parts:
@@ -373,7 +549,7 @@ class CldaMixin:
                                                 [len(a) for a in adj_parts])
             self.contrasts_by_var[entry] = ct_adj
             self.posthoc_by_var[entry] = self._build_posthoc_table(
-                var, [by], grid, ct_adj, ct_raw)
+                var, by, grid, ct_adj, ct_raw)
         entries = self._clda_compare_vars()
         primary = entries[0] if entries else None
         self.contrasts_table = self.contrasts_by_var.get(primary)
@@ -384,8 +560,11 @@ class CldaMixin:
     # ------------------------------------------------------------------ summary
     def _clda_structure_label(self):
         c = self._clda
+        within = (f" within each {' x '.join(c['strata'])} level"
+                  if c.get('strata') else '')
         return (f"constrained baseline (cLDA): one {c['time']} = {c['base']} mean "
-                f"for all {c['group']} levels, {c['group']} differences only at follow-up")
+                f"for all {c['group']} levels{within}, {c['group']} differences only "
+                f"at follow-up")
 
     def _clda_summary_lines(self):
         """The CONSTRAINED BASELINE section of Summary.txt."""
@@ -397,6 +576,10 @@ class CldaMixin:
                  f"  Baseline               : {c['time']} = {c['base']}  "
                  f"(options.baseline = {c['spec']!r})",
                  f"  Group factor           : {c['group']} ({', '.join(c['g_levels'])})",
+                 *([f"  Strata                 : "
+                    + '; '.join(f"{v} ({', '.join(L)})"
+                                for v, L in zip(c['strata'], c['s_levels']))
+                    + ", a common baseline within each"] if c['strata'] else []),
                  f"  Follow-up levels       : {', '.join(c['follow'])}",
                  f"  {CLDA_COL + ' levels':<22} : {' | '.join(c['cells'])}"]
         if c.get('base_only') is not None:
@@ -414,6 +597,15 @@ class CldaMixin:
                f"ANCOVA. The post-hoc tables give each group contrast at each "
                f"follow-up and each group's change from the shared baseline. See "
                f"STATISTICAL_NOTES.md for when this is the right model.")
+        if c['strata']:
+            st = ' x '.join(c['strata'])
+            txt += (f" With the strata {st}, the baseline is common to the groups within "
+                    f"each {st} level, and the group differences at follow-up may "
+                    f"differ between them: the model is crossed with {st}, without a "
+                    f"{c['group']} or {c['group']}:{st} term. The ANOVA adds {st} "
+                    f"(averaged over time and group), {c['time']}:{st} and "
+                    f"{c['time']}:{c['group']}:{st}, and the post-hoc tables are "
+                    f"given within each {st} level.")
         lines += textwrap.wrap(txt, 70, initial_indent='  ', subsequent_indent='  ')
         return lines + ['']
 
@@ -422,9 +614,10 @@ class CldaMixin:
         from .kbstat import _bounded_p_table
         c = self._clda
         out = []
-        titles = {c['group']: f"{c['group']} difference at each follow-up "
+        within = f" and {' x '.join(c['strata'])}" if c['strata'] else ''
+        titles = {c['group']: f"{c['group']} difference at each follow-up{within} "
                               f"({c['time']} = {c['base']} is shared, so not compared)",
-                  c['time']: f"Change across {c['time']} within each {c['group']} "
+                  c['time']: f"Change across {c['time']} within each {c['group']}{within} "
                              f"(from the common baseline)"}
         for entry, ph in self.posthoc_by_var.items():
             var = entry.partition('|')[0].strip()

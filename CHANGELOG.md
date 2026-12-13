@@ -1,5 +1,12 @@
 # Changes
 
+## [2.5.0] - 2026-12-13
+
+### Features
+
+- `baseline` (cLDA) takes further factors besides Time and Group, e.g. `x = 'Time, Group, Joint'`: a common baseline within each joint, the treatment effect allowed to differ between joints. The ANOVA adds the joint terms and `Time:Group:Joint`; post-hoc comparisons are given per joint. Random slopes may then include the extra factor.
+- The group factor is inferred as the one that never varies within subjects; if that is ambiguous, name it: `baseline = 'Time: pre; group: Group'`.
+
 ## [2.4.1] - 2026-12-10
 
 ### Bugs
