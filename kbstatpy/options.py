@@ -644,6 +644,21 @@ class KbstatOptions:
     # the data of the averaged factors pooled in each panel; several factors after
     # '|' are joined by '*'. Files: Posthoc_group_by_limb.xlsx, DataPlots_group_by_limb.*.
     posthoc_compare: str = 'auto'
+    # Which contrasts the pairwise post-hoc tables show, and in which direction
+    # (emmeans' contrast methods). One method per run, so a table never holds
+    # both A - B and B - A: that would double the family and distort the
+    # correction.
+    #   'pairwise' (default) — every pair, earlier level minus later level in
+    #           level order (A - B), as emmeans' pairs().
+    #   'revpairwise' — every pair, later minus earlier (B - A), e.g. post - pre.
+    #   'trt.vs.ctrl' — each level minus one reference level (k - 1 contrasts,
+    #           a smaller family than all pairs); see posthoc_reference.
+    # The contrast column of Posthoc_<var>.csv writes each row out.
+    posthoc_contrasts: str = 'pairwise'
+    # Reference level for posthoc_contrasts = 'trt.vs.ctrl'. A level name
+    # ('control'), used for every compared factor that has it, or one per
+    # factor ('group = control, time = pre'). '' (default): the first level.
+    posthoc_reference: str = ''
 
     # Level-wise profile analysis across an ordered factor. Set to the name of one
     # categorical fixed factor B (must be in x). In addition to the normal

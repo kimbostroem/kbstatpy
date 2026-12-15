@@ -1,5 +1,16 @@
 # Changes
 
+## [2.8.0] - 2026-12-15
+
+### Features
+
+- **Choose the direction of the pairwise post-hoc contrasts:** `posthoc_contrasts = 'pairwise'` (default, unchanged: earlier minus later level), `'revpairwise'` (later minus earlier, e.g. post − pre) or `'trt.vs.ctrl'` (each level minus a reference, set by `posthoc_reference`). One direction per table, so the correction family is not doubled.
+- `Posthoc_<var>.csv` has a `contrast` column that writes each row out, e.g. `extended - normal`, and `Summary.txt` states the direction.
+
+### Changes
+
+- The new `contrast` column comes after the cell columns in `Posthoc_<var>.csv`, so the later columns move one place to the right. Scripts that read the table by column name are unaffected.
+
 ## [2.7.0] - 2026-12-15
 
 ### Features

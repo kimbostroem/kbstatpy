@@ -936,6 +936,31 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             raise ValueError(
                 "posthoc_family must be one of: cell, pooled, cross "
                 f"(got {pf!r})")
+        # posthoc_contrasts / posthoc_reference: resolved here for the same
+        # reason as posthoc_family (_pairwise_for swallows errors).
+        pc = o.posthoc_contrasts
+        o.posthoc_contrasts = str(pc or 'pairwise').strip().lower().replace('_', '.')
+        if o.posthoc_contrasts not in _POSTHOC_CONTRASTS:
+            raise ValueError("posthoc_contrasts must be one of: pairwise, revpairwise, "
+                             f"trt.vs.ctrl (got {pc!r})")
+        if isinstance(o.posthoc_reference, dict):
+            ref = {str(k).strip(): str(v).strip() for k, v in o.posthoc_reference.items()}
+        else:
+            ref = {}
+            for part in str(o.posthoc_reference or '').split(','):
+                part = part.strip()
+                if not part:
+                    continue
+                if '=' in part:
+                    f, lev = (q.strip() for q in part.split('=', 1))
+                    ref[f] = lev
+                else:
+                    ref[None] = part
+        self._posthoc_ref = ref
+        if ref and o.posthoc_contrasts != 'trt.vs.ctrl':
+            warnings.warn("posthoc_reference is used only with posthoc_contrasts = "
+                          f"'trt.vs.ctrl' (posthoc_contrasts is {o.posthoc_contrasts!r}); "
+                          "ignored.", stacklevel=2)
         o.scale_covariates = _as_flag(o.scale_covariates, 'scale_covariates')
         # test_value: None (test against 0 on the fitted scale) or a number in
         # the units of y. Checked here, not where it is used, so a typo fails
@@ -2507,8 +2532,9 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         the family sizes are stated rather than just the method name.
         """
         method = self.options.posthoc_correction
+        head = [f'  Contrasts: {self._contrast_label()}']
         if not info or info.get('n_cells', 0) < 1:
-            return [f'  Correction: {method}']
+            return head + [f'  Correction: {method}']
         fam, n_cells = info['family'], info['n_cells']
         sizes, n_tests = info['cell_sizes'], info['n_tests']
         if fam == 'cell':
@@ -2517,7 +2543,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             scope = 'across all cells as one family'
         else:
             scope = 'within each cell, then Bonferroni across the cells'
-        out = [f"  Correction: {method}, {scope} (posthoc_family='{fam}')"]
+        out = head + [f"  Correction: {method}, {scope} (posthoc_family='{fam}')"]
         if fam == 'pooled':
             out += [f'  1 family of {n_tests} comparisons.']
             return out
@@ -3147,6 +3173,9 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         # entry like 'group | limb' that averages over the rest; keyed by entry.
         self._emm_grid_by_entry = {}
         primary_emm = None
+        if self.options.posthoc_contrasts == 'trt.vs.ctrl':
+            for entry in compare_vars:
+                self._reference_level(_compare_parts(entry)[0])   # raises on a bad level
         for entry in compare_vars:
             if r_obj is None:
                 break
@@ -3243,6 +3272,48 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             requested.append(var if by is None else f"{var} | {' * '.join(by)}")
         return list(dict.fromkeys(requested))
 
+    def _reference_level(self, var):
+        """The reference level of ``var`` for 'trt.vs.ctrl', or None for the
+        first level. Raises ValueError if a named level does not exist; called
+        outside _pairwise_for's try block so the error reaches the user."""
+        ref = getattr(self, '_posthoc_ref', {}) or {}
+        lev = ref.get(var, ref.get(None))
+        if lev is None:
+            return None
+        c = self.data[var]
+        levels = [str(x) for x in (c.cat.categories if hasattr(c, 'cat')
+                                   else c.dropna().unique())]
+        if lev not in levels:
+            if var in ref:
+                raise ValueError(f"posthoc_reference: {var!r} has no level {lev!r} "
+                                 f"(levels: {', '.join(levels)})")
+            return None          # a bare level name applies only where it exists
+        return lev
+
+    def _contrasts(self, emm, var, adjust):
+        """emmeans contrasts of ``var`` in the direction options.posthoc_contrasts
+        asks for -- one method, so a table never holds both directions."""
+        method = getattr(self.options, 'posthoc_contrasts', 'pairwise') or 'pairwise'
+        if method != 'trt.vs.ctrl':
+            return ro.r('function(e, m, a) emmeans::contrast(e, method = m, adjust = a)')(
+                emm, method, adjust)
+        ref = self._reference_level(var)
+        fn = ro.r('function(e, v, a, r) { lv <- as.character(e@levels[[v]]); '
+                  'k <- if (!nzchar(r)) 1L else match(r, lv); '
+                  'emmeans::contrast(e, method = "trt.vs.ctrl", ref = k, adjust = a) }')
+        return fn(emm, var, adjust, ref if ref is not None else '')
+
+    def _contrast_label(self):
+        """How the rows of a pairwise table are formed, for Summary.txt."""
+        m = getattr(self.options, 'posthoc_contrasts', 'pairwise')
+        if m == 'revpairwise':
+            return 'revpairwise (later level minus earlier level)'
+        if m == 'trt.vs.ctrl':
+            ref = getattr(self, '_posthoc_ref', {}) or {}
+            r = ', '.join(f'{k} = {v}' if k else v for k, v in ref.items()) or 'the first level'
+            return f'trt.vs.ctrl (each level minus the reference: {r})'
+        return 'pairwise (earlier level minus later level, in level order)'
+
     def _pairwise_for(self, r_obj, var, by_factors=None, key=None):
         """Pairwise contrasts + rich posthoc table for factor ``var``, conditional
         on ``by_factors``: ``var``'s levels are compared within each cell of those
@@ -3276,13 +3347,13 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         # posthoc_family re-corrects the p-values here, past anything emmeans'
         # own adjusted interval would know about.
         _raw_pairs = lambda e: ro.r('as.data.frame')(ro.r('summary')(
-            ro.r('pairs')(e, adjust='none'), infer=ro.BoolVector([True, True])))
+            self._contrasts(e, var, 'none'), infer=ro.BoolVector([True, True])))
         try:
             ro.globalenv['kbstat_cmp_model'] = r_obj
             if not by_factors:
                 # Marginal comparison of var (averaged over any other factors).
                 _emm = ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var})')
-                ct_adj = p2ri.rpy2py(ro.r('as.data.frame')(ro.r('pairs')(_emm, adjust=adj)))
+                ct_adj = p2ri.rpy2py(ro.r('as.data.frame')(self._contrasts(_emm, var, adj)))
                 ct_raw = p2ri.rpy2py(_raw_pairs(_emm))
                 _emm_resp = ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var}, {self._resp_emm_arg()})')
                 ro.r.assign('._emm_df_tmp', ro.r('as.data.frame')(_emm_resp))
@@ -3302,7 +3373,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 for combo in itertools.product(*[by_levels[b] for b in by_factors]):
                     at_str = ', '.join(f'{b} = "{lvl}"' for b, lvl in zip(by_factors, combo))
                     _emm = ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var}, at = list({at_str}))')
-                    ca = p2ri.rpy2py(ro.r('as.data.frame')(ro.r('pairs')(_emm, adjust=adj)))
+                    ca = p2ri.rpy2py(ro.r('as.data.frame')(self._contrasts(_emm, var, adj)))
                     cr = p2ri.rpy2py(_raw_pairs(_emm))
                     for dfc in (ca, cr):
                         for b, lvl in zip(by_factors, combo):
@@ -3331,7 +3402,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 # added to the TABLE only — NOT to ct_adj (the plot brackets) — as a
                 # leading block with every conditioning column set to 'any'.
                 _emm_m = ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var})')
-                cma = p2ri.rpy2py(ro.r('as.data.frame')(ro.r('pairs')(_emm_m, adjust=adj)))
+                cma = p2ri.rpy2py(ro.r('as.data.frame')(self._contrasts(_emm_m, var, adj)))
                 cmr = p2ri.rpy2py(_raw_pairs(_emm_m))
                 ro.r.assign('._emm_m_tmp', ro.r('as.data.frame')(
                     ro.r(f'emmeans::emmeans(kbstat_cmp_model, ~ {var}, {self._resp_emm_arg()})')))
@@ -3649,6 +3720,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             diff = _emm_val(lev1, cell) - _emm_val(lev2, cell)
             row = {b: cell[b] for b in by_factors if b in cell}  # leading cell columns
             row.update({
+                'contrast': f'{lev1} - {lev2}',
                 f'{factor_col}_1': str(lev1),
                 f'{factor_col}_2': str(lev2),
                 'emm_1': _emm_ci_str(lev1, cell),
@@ -10783,6 +10855,7 @@ _Y_CORRECTION_MAP = {
 # way to apply them to the union of several cells. Hence posthoc_family='cross'
 # for those, which keeps them inside the cell where they are defined.
 _POSTHOC_FAMILIES = ('cell', 'pooled', 'cross')
+_POSTHOC_CONTRASTS = ('pairwise', 'revpairwise', 'trt.vs.ctrl')
 
 
 # The band boundaries, which are the conventional rules of thumb rather than

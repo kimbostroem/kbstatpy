@@ -97,7 +97,8 @@ def table(k, key):
 
 def test_estimates_match_emmeans_group_by_limb():
     ph = table(run('group | limb'), 'group | limb')
-    assert list(ph.columns[:3]) == ['limb', 'group_1', 'group_2'], list(ph.columns[:4])
+    # cell columns first, then the contrast written out (2.8.0), then the two levels
+    assert list(ph.columns[:4]) == ['limb', 'contrast', 'group_1', 'group_2'], list(ph.columns[:4])
     assert 'eyes' not in ph.columns
     cond = ph[ph['limb'] != 'any'].set_index('limb')
     pairs, _ = direct('~ group | limb')
