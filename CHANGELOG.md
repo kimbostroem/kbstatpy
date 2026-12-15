@@ -1,5 +1,13 @@
 # Changes
 
+## [2.7.0] - 2026-12-15
+
+### Features
+
+- **Singular fits are now reported:** a `WARNING: SINGULAR FIT` block in `Summary.txt`, and a console warning, names the random term with variance 0 and lists each DF2 with its df method.
+- **Read such DF2 and p with care:** with Satterthwaite, repeated values in a subject x condition cell count as independent units (p too small); Kenward-Roger keeps the design df, but its p is too large. The warning recommends averaging per cell and fitting without the term.
+- **Cell ICC** in `VARIANCE COMPONENTS` for subject x condition terms with repeated values per cell, with the reliability of a cell mean. Above 0, the raw values with the term work; at 0 the term cannot be estimated and averaging is recommended.
+
 ## [2.6.1] - 2026-12-13
 
 ### Bugs

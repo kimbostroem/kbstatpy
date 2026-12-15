@@ -2160,6 +2160,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             self.remove_outliers_post()
             self.fit()
         self.anova()
+        self._singular_info = self._singular_check()
         self.posthoc()
         self._ordinal_extras()
         if self.options.model_comparison:
@@ -2648,6 +2649,88 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             out.append('  Covariates in their own units: '
                        + ', '.join(self._disp(c) for c in unscaled) + '.')
         return out
+
+    def _singular_check(self):
+        """Detect a singular mixed-model fit and warn once; returns the details
+        for Summary.txt, or None.
+
+        A singular fit (a variance estimated at 0, or a correlation at +-1) is
+        reported by lme4 only as an R message the user rarely reads, and
+        Summary.txt showed nothing but a 0 in VARIANCE COMPONENTS. The fixed-
+        effect tests then rest on a model that behaves as if the zero term were
+        absent, and the denominator df depend on the method: Satterthwaite
+        drops to the df of the model without the term, Kenward-Roger keeps the
+        df the design implies. For the commonest case, subject:condition with
+        repeated trials per cell, the Satterthwaite df count trials as
+        independent units (false replication), so p is far too small; the
+        model on the cell means cannot fall into that trap.
+        """
+        if self.model is None or self._re_engine() is None:
+            return None
+        if not self._fit_is_singular():
+            return None
+        vc = self._variance_components() or []
+        total = sum(v for _, _, v in vc) or 1.0
+        zero = [g for g, _, v in vc if g != 'Residual' and v / total < 1e-6]
+        xf = set(self.options.x or [])
+        cells = []                      # (unit factors, within factors) per zero term
+        for g in zero:
+            parts = g.split(':')
+            within = [q for q in parts if q in xf]
+            unit = [q for q in parts if q not in xf]
+            if within and unit:
+                cells.append((unit, within))
+        df2 = []
+        at = self.anova_table
+        if at is not None and 'DF2' in getattr(at, 'columns', []):
+            for _, r in at.iterrows():
+                if str(r['Term']) != '(confounded)':
+                    df2.append((self._disp_term(str(r['Term'])), float(r['DF2'])))
+        info = {'zero': zero, 'cells': cells, 'df2': df2,
+                'method': self._df_method_label() if df2 else None,
+                'gaussian': self._family() == 'gaussian'}
+        what = (', '.join(self._disp_term(g) for g in zero) + ' estimated as 0'
+                if zero else 'a random-effect correlation at +-1')
+        warnings.warn(f'Singular fit ({what}): the DF2 and p of the fixed effects '
+                      'cannot be taken at face value. See SINGULAR FIT in Summary.txt.',
+                      stacklevel=2)
+        return info
+
+    def _singular_lines(self) -> list:
+        """Summary section for a singular fit (see _singular_check)."""
+        info = getattr(self, '_singular_info', None)
+        if not info:
+            return []
+        wrap = dict(width=76, initial_indent='  ', subsequent_indent='  ',
+                    break_on_hyphens=False)
+        lines = ['WARNING: SINGULAR FIT', '---------------------']
+        if info['zero']:
+            terms = ', '.join(self._disp_term(g) for g in info['zero'])
+            many = len(info['zero']) > 1
+            text = (f"{terms} {'have' if many else 'has'} variance 0, so the model acts as if "
+                    f"{'these terms were' if many else 'the term were'} absent. ")
+        else:
+            text = 'A random-effect correlation is at +-1 (degenerate random part). '
+        text += 'The DF2 of the fixed effects cannot be trusted:'
+        lines += textwrap.wrap(text, **wrap)
+        if info['df2']:
+            w = max(len(t) for t, _ in info['df2'])
+            lines += [f'    {t:<{w}}  DF2 = {d:.1f}' for t, d in info['df2']]
+            lines.append(f"    (df method: {info['method']})")
+        if info['cells'] and info['gaussian']:
+            unit, within = info['cells'][0]
+            u, wv = ' x '.join(unit), ' x '.join(within)
+            text = (f'Satterthwaite counts repeated values per {u} and {wv} as independent '
+                    f'units (false replication, p too small); Kenward-Roger keeps the design df, '
+                    f'but its p is too large. '
+                    f'Recommended: average the repeated values per {u} and {wv}, and fit '
+                    f'without (1|{":".join(unit + within)}).')
+        else:
+            text = ('Recommended: drop the zero term and check that DF2 matches the number '
+                    'of independent units.')
+        lines += textwrap.wrap(text, **wrap)
+        lines.append('')
+        return lines
 
     def _df_method_label(self):
         """Human-readable denominator-df method, for reporting in Summary.txt."""
@@ -8664,6 +8747,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                         '  biased upwards in small samples, the interval is not. Read such a',
                         '  term as having an effect close to 0.']
             lines += ['']
+            lines += self._singular_lines()
 
             # --- The two markers an incomplete design puts in the table ---
             # emmeans::joint_tests prints its own one-line legend for these; that
@@ -9224,7 +9308,8 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         if not has_resid:
             pass
         elif crossed_fixed:
-            lines += textwrap.wrap(
+            cell = self._cell_icc_lines(crossed_fixed, vc)
+            lines += cell or textwrap.wrap(
                 'No ICC: ' + ', '.join(crossed_fixed) + ' cross' + ('es' if len(crossed_fixed) == 1 else '')
                 + ' the grouping factor with a fixed factor, a term for individual responses, '
                 'for which no single ICC is standard. The shares say how the variance divides.',
@@ -9280,6 +9365,60 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 + {'logit': '(pi^2 / 3), ', 'probit': '(1), '}.get(self.model.link, '(pi^2 / 6), ')
                 + 'not estimated.', width=72, initial_indent='  ', subsequent_indent='  ')
         lines.append('')
+        return lines
+
+    def _cell_icc_lines(self, crossed, vc) -> list:
+        """Cell ICC of subject:condition terms with repeated values per cell.
+
+        sigma2_cell / (sigma2_cell + sigma2_residual) is the share of a single
+        value's variance (beyond the subject's own level) that is a stable
+        per-subject condition response rather than trial noise. It decides
+        whether the term can be estimated at all: at 0 the fit is singular and
+        the model on the cell means is the safe test (see SINGULAR FIT); above
+        0 the raw values with the term give the means' test for equal cell
+        sizes and weight unequal ones correctly. Only for gaussian lmer fits,
+        where the residual is on the scale of y; [] otherwise, and the caller
+        keeps its plain "No ICC" note.
+        """
+        if self._family() != 'gaussian' or not isinstance(self.model, Lmer):
+            return []
+        var = {g: v for g, t, v in vc if t in ('(Intercept)', '')}
+        resid = var.get('Residual')
+        if not resid:
+            return []
+        try:
+            data = self._fit_data()
+        except Exception:
+            data = self.data
+        wrap = dict(width=72, initial_indent='  ', subsequent_indent='  ',
+                    break_on_hyphens=False)
+        lines = []
+        for g in crossed:
+            parts = g.split(':')
+            if g not in var or data is None or not all(p in data.columns for p in parts):
+                continue
+            sizes = data.groupby(parts, observed=True).size()
+            k = float(sizes.mean())
+            if k <= 1:
+                continue
+            icc = var[g] / (var[g] + resid)
+            rel = k * icc / (1 + (k - 1) * icc)
+            lines.append(f'  Cell ICC ({g}) : {icc:.3f}  ({k:.3g} values per cell, '
+                         f'mean reliability {rel:.2f})')
+            unit = [q for q in parts if q not in set(self.options.x or [])]
+            if icc < 1e-6:
+                text = ('Cell ICC 0: the cells differ no more than trial noise, so this '
+                        'term cannot be estimated. Average per '
+                        f'{" and ".join(parts)} (see SINGULAR FIT).')
+            else:
+                eq = sizes.nunique() == 1
+                text = ('The share of a single value\'s variance that is a stable response of '
+                        f'each {" x ".join(unit)} to the condition, not trial noise. Above 0, '
+                        'so the raw values with this term are justified: '
+                        + ('with equal cell sizes they give the same test as the cell means.'
+                           if eq else 'with unequal cell sizes they weight the cells '
+                           'correctly, which averaging does not.'))
+            lines += textwrap.wrap(text, **wrap)
         return lines
 
     def _re_engine(self):
