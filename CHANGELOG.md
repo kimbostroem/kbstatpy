@@ -1,5 +1,20 @@
 # Changes
 
+## [2.9.0] - 2026-12-18
+
+### Features
+
+- **A constant shift on the formula's left is the outcome:** `(y - 40) ~ ...` now shifts y itself, so the model, data, plots and labels all show `y - 40`, in any model. `test_value` keeps its meaning and refers to the shifted outcome.
+- **A bare number on the right is refused:** `y ~ 40` stops with a message pointing to `y ~ 1` with `test_value = 40`, or to `(y - 40) ~ 1`.
+
+### Bugs
+
+- **`(y - 40) ~ ...` was half applied:** t and p were correct, but the data plot showed raw values beside a mean on the shifted scale, and `Summary.txt` reported the test as against 0. Regenerate plots and summaries from such formulas.
+
+### Changes
+
+- Under a link or `y_transform`, `(y - 40) ~ 1` is a different model from `y ~ 1` with `test_value = 40`: a Gamma for y - 40 is not a Gamma for y. To test a mean against a value, use `test_value`.
+
 ## [2.8.0] - 2026-12-15
 
 ### Features

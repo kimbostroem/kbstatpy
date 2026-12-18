@@ -817,6 +817,8 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         # happen, silently. Setting options.y as well still wins, and
         # _validate_options_vs_formula reports it if the two disagree.
         self._lift_formula_cbind()
+        self._lift_formula_shift()
+        self._refuse_numeric_terms()
         if o.formula:
             _fy = self._formula_y_name(o.formula)
             if _fy and not self._is_y_placeholder(_fy):
@@ -1184,6 +1186,12 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         r'^\s*cbind\s*\(\s*([A-Za-z_.][A-Za-z0-9_.]*)\s*,\s*'
         r'([A-Za-z_.][A-Za-z0-9_.]*|\d+)\s*-\s*\1\s*\)\s*~')
 
+    #: A constant shift of the outcome on the left: y - 40, (y - 40), I(y - 40),
+    #: or the same with +. Brackets are checked for balance after the match.
+    _SHIFT_LHS = re.compile(
+        r'^\s*(?:I\s*\(|\()?\s*([A-Za-z_.][A-Za-z0-9_.]*)\s*([-+])\s*'
+        r'((?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*\)?\s*~')
+
     #: Option names that kbstatpy does not have and that would otherwise be
     #: accepted without a word (KbstatOptions takes any attribute), with what
     #: to use instead. The MATLAB kbstat's options.trial nested a trial
@@ -1352,6 +1360,55 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             object.__setattr__(o, '_formula_written', o.formula)
         o.formula = f'{y} ~' + o.formula[m.end():]
         o.binomial_n = int(n) if n.isdigit() else n
+
+    def _lift_formula_shift(self):
+        """Read a constant shift of the outcome, `(y - c) ~ ...`, as a shifted outcome.
+
+        R fits `(y - 40) ~ 1` correctly as it stands, but kbstatpy takes the
+        data, the plots and the labels from the column y, so the shift reached
+        the model and nothing else: the plot showed the raw data (around 42)
+        beside a model mean on the shifted scale (around 2). The formula is
+        therefore rewritten to the bare outcome and the shift is applied to the
+        column itself in _load_data, so model, plots and summary all see y - c.
+        It is not turned into test_value: under a link or y_transform the two
+        are different models (log(y - 40) is not log y), and with predictors the
+        shift must stay in the fit too, e.g. to make a Gamma outcome positive.
+        """
+        o = self.options
+        if not o.formula:
+            return
+        m = self._SHIFT_LHS.match(o.formula)
+        if not m:
+            return
+        lhs = o.formula[:m.end() - 1]
+        if lhs.count('(') != lhs.count(')'):
+            return
+        y, sign, num = m.group(1), m.group(2), float(m.group(3))
+        if getattr(o, '_formula_written', None) is None:
+            object.__setattr__(o, '_formula_written', o.formula)
+        o.formula = f'{y} ~' + o.formula[m.end():]
+        object.__setattr__(o, '_y_shift', num if sign == '+' else -num)
+
+    def _refuse_numeric_terms(self):
+        """Refuse a bare number among the fixed terms, such as `y ~ 40`.
+
+        A number other than the intercept controls 0, 1 and -1 is not a model
+        term in R, and kbstatpy read it as a variable called '40', which failed
+        later with a message about a missing column. Writing it there is almost
+        always an attempt to test the mean against that value, so say how.
+        """
+        o = self.options
+        if not o.formula or '~' not in o.formula:
+            return
+        nums = [t for t in self._parse_formula(o.formula)['x']
+                if re.fullmatch(r'(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?', t)]
+        if nums:
+            v = nums[0]
+            raise ValueError(
+                f"options.formula {o.formula!r}: the number {v} on the right is "
+                "not a model term. To test the mean against "
+                f"{v}, use y ~ 1 with options.test_value = {v}, or (y - {v}) ~ 1 "
+                f"to model the outcome y - {v}.")
 
     def _check_offset(self, family, link):
         """Refuse an offset that cannot mean what was intended."""
@@ -7199,11 +7256,37 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         # the frame, as this used to be, was taken here, before the rename, the
         # categorical cast and the constraints, and so plotted rows and levels
         # the model never saw.
+        self._apply_y_shift()
         self._build_transform()
         if self._transform_fn is not None:
             y_col = self.options.y
             self.data[_Y_UNTRANSFORMED] = self.data[y_col].values
             self.data[y_col] = self._transform_fn(self.data[y_col].values)
+
+    def _apply_y_shift(self):
+        """Shift the outcome column by the constant of `(y + d) ~ ...`.
+
+        Done here, after the split filter and before y_transform, so the
+        shifted column is what the model, the plots, test_value and a transform
+        all refer to: `(y - 40) ~ 1` with y_transform 'log(y)' fits log(y - 40).
+        The data are read afresh on every run, so the shift cannot compound;
+        the display label is guarded separately because it persists.
+        """
+        d = getattr(self.options, '_y_shift', None)
+        if not d:
+            return
+        y_col = self.options.y
+        if y_col not in self.data.columns:
+            return
+        if not pd.api.types.is_numeric_dtype(self.data[y_col]):
+            raise ValueError(
+                f"options.formula shifts {y_col} by {d:g}, but {y_col} is not "
+                "numeric.")
+        self.data[y_col] = self.data[y_col] + d
+        suffix = f" {'-' if d < 0 else '+'} {abs(d):g}"
+        shown = self._display_names.get(y_col, y_col)
+        if not shown.endswith(suffix):
+            self._display_names[y_col] = shown + suffix
 
     def _validate_options_vs_formula(self, formula: str):
         """Warn when explicit options fields disagree with an explicitly provided formula.
