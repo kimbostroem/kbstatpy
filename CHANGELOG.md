@@ -1,5 +1,17 @@
 # Changes
 
+## [3.0.0] - 2026-12-19
+
+### Features
+
+- **Within factors get their error strata:** the new option `x_within` adds `(1 | subject:A)` per within factor and `(1 | subject:A:B)` per within interaction in the model, as the repeated-measures ANOVA does, so each within effect is tested against its own variation between subjects.
+- With `x_within = 'none'`, kbstatpy warns when cells hold several rows (trials) but no random term separates them. New demo 28 (`Machines`) shows both models side by side.
+
+### Changes
+
+- **`x_within = 'auto'` is the new default, and it changes results** where a within factor has repeats per cell or there are two or more within factors: DF2 shrink to the subjects' df and p usually grows (Machines: 2e-16 becomes 0.0003). **Rerun such analyses**, or set `x_within = 'none'` for the earlier model.
+- One within factor with one value per cell, between factors, and models given by `formula` are unchanged.
+
 ## [2.9.0] - 2026-12-18
 
 ### Features

@@ -56,6 +56,7 @@ def fit(plant_interaction=0.0, **opts):
     Not to be confused with the kbstatpy option `interaction`, which goes
     through **opts and changes the model rather than the truth."""
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.y = 'Y'; o.x = 'grp, eyes, limb'; o.id = 'subject'
     o.distribution = 'normal'
     o.figure_display = 'save_only'
@@ -146,6 +147,7 @@ def test_comparison_is_skipped_when_there_is_nothing_to_compare():
 
 def fit_formula(formula, **opts):
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.formula = formula
     o.distribution = 'normal'
     o.figure_display = 'save_only'

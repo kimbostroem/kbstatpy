@@ -260,4 +260,11 @@ gen_rct <- function(seed) {
 write.csv(gen_rct(25), "demos/data/training_rct.csv", row.names = FALSE)
 cat("Exported training_rct.csv\n")
 
+# --- Demo 28: Machines (within factor with repeats per cell; x_within) ---
+mach <- as.data.frame(nlme::Machines)
+mach$Worker <- as.character(mach$Worker)
+mach$Machine <- as.character(mach$Machine)
+write.csv(mach, "demos/data/machines.csv", row.names = FALSE)
+cat("Exported machines.csv\n")
+
 cat("\nDone. All datasets written to demos/data/\n")

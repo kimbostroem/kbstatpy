@@ -93,6 +93,7 @@ DATA.to_csv(CSV, index=False)
 
 def run(**kw):
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.in_file, o.out_dir, o.figure_display = CSV, os.path.join(OUT, 'out'), 'save_only'
     o.save_script, o.diagnostic_sims = False, 0
     for k, v in kw.items():
@@ -305,6 +306,7 @@ for case, fake in (('NaN logLik', 'structure(list(), class = "kbfail")'),
             return _orig_r(self, _fake)
         return _orig_r(self, code, *a, **kw)
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.in_file, o.out_dir, o.figure_display = CSV, os.path.join(OUT, 'fail'), 'save_only'
     o.save_script, o.diagnostic_sims = False, 0
     o.formula, o.distribution, o.random_test = GAMMA_F, 'gamma', 'measurement'

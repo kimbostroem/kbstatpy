@@ -1,5 +1,6 @@
 import copy
 import os
+import itertools
 import re
 import textwrap
 import warnings
@@ -857,6 +858,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         if o.formula:
             self._backfill_options_from_formula(o.formula)
         self._resolve_nested()
+        self._normalize_x_within()
         self._normalize_per_y_options()
         self._normalize_wide2long()
         self._normalize_curve()
@@ -1289,6 +1291,149 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                 f"(1 | {groups[0]}/{nv}) in the formula, or leave nested out.")
         o.id = ', '.join([f'{groups[0]}/{nv}'] + groups[1:])
         o.nested = nv
+
+    def _normalize_x_within(self):
+        """options.x_within -> 'auto', [] (off) or a list of factors of x.
+
+        Only the parts that need no data are checked here; which factors are
+        within, and which of their terms have replicates, is decided in
+        _resolve_x_within at fit time, from the rows actually fitted.
+        """
+        o = self.options
+        v = o.x_within
+        if v is None or v is False:
+            v = ''
+        if isinstance(v, str):
+            t = v.strip()
+            if t.lower() == 'auto':
+                o.x_within = 'auto'
+                return
+            if t.lower() in ('', 'none'):
+                o.x_within = []
+                return
+            v = self._split_csv(t)
+        try:
+            names = [str(f).strip() for f in v if str(f).strip()]
+        except TypeError:
+            raise ValueError(f"options.x_within must be 'auto', 'none' or factor names, "
+                             f"not {v!r}.") from None
+        if names and o.formula:
+            raise ValueError(
+                "options.x_within adds random terms, but options.formula writes the "
+                "random part itself. Put (1 | subject:A) terms in the formula, or "
+                "leave the formula out.")
+        if names and not self._id_groups():
+            raise ValueError("options.x_within needs options.id: the within factors "
+                             "vary within its units.")
+        x = list(o.x or [])
+        bad = [f for f in names if x and f not in x]
+        if bad:
+            raise ValueError(f"options.x_within names {', '.join(bad)}, which "
+                             f"{'is' if len(bad) == 1 else 'are'} not in options.x.")
+        o.x_within = names
+
+    def _id_unit(self):
+        """The column of the first grouping factor ('subject' of 'subject/session')."""
+        groups = self._id_groups()
+        return re.split(r'[/:]', groups[0])[0].strip() if groups else None
+
+    @staticmethod
+    def _fixed_term_sets(formula):
+        """The fixed-effect terms of a formula as sets of variable names, read
+        by R's terms() so A * B, A:B and (A + B)^2 all count alike."""
+        rhs = formula.split('~', 1)[1] if '~' in formula else formula
+        rhs = re.sub(r'(diag)?\([^()]*\|[^()]*\)', '', rhs)
+        rhs = re.sub(r'\+\s*(\+\s*)+', '+ ', rhs).strip().strip('+').strip() or '1'
+        try:
+            labels = list(ro.r(f'function() attr(terms(~ {rhs}), "term.labels")')())
+        except Exception:
+            return set()
+        return {frozenset(t.split(':')) for t in labels}
+
+    def _resolve_x_within(self, data, fixed=None):
+        """Decide the within-factor random terms for this fit.
+
+        Sets self._x_within_terms (grouping terms such as 'subject:A') and
+        self._x_within_info for Summary.txt. A term is added for every
+        non-empty combination of within factors whose unit x combination cells
+        hold more than one row; the combination of all within factors with one
+        row per cell is the residual and is left out, as in a repeated-measures
+        ANOVA with one value per cell.
+        """
+        self._x_within_terms, self._x_within_info = [], None
+        self._pseudo_rep = None
+        o = self.options
+        unit = self._id_unit()
+        if o.formula or not unit or data is None or unit not in data.columns:
+            return
+        x = [f for f in (o.x or []) if f in data.columns]
+        explicit = o.x_within != 'auto'
+        cand = list(o.x_within) if explicit else x
+        if not cand:
+            self._pseudo_replication_check(data, unit, x)
+            return
+        rows = data
+        if isinstance(o.y, str) and o.y in rows.columns:
+            rows = rows[rows[o.y].notna()]
+        within, between = [], []
+        for f in cand:
+            varies = bool((rows.groupby(unit, observed=True)[f].nunique() > 1).any())
+            (within if varies else between).append(f)
+        if explicit and between:
+            raise ValueError(
+                f"options.x_within names {', '.join(between)}, but "
+                f"{'it does' if len(between) == 1 else 'they do'} not vary within any "
+                f"{unit}: a between factor. Leave {'it' if len(between) == 1 else 'them'} "
+                "out of x_within.")
+        # Terms the id already has (nested = 'A' -> subject/A) are not added twice.
+        have = set()
+        for g in self._id_groups():
+            parts = [p.strip() for p in re.split(r'[/:]', g)]
+            if '/' in g:
+                have.add(tuple(sorted(parts)))
+            elif ':' in g:
+                have.add(tuple(sorted(parts)))
+        # A factor with a random slope on the unit already has its variation
+        # between units modelled; a cell intercept on top would model it twice.
+        sloped = set(o.slope or []) if isinstance(o.slope, (list, tuple)) else set()
+        terms, residual = [], []
+        for k in range(1, len(within) + 1):
+            for combo in itertools.combinations(within, k):
+                cols = [unit] + list(combo)
+                if tuple(sorted(cols)) in have or sloped & set(combo):
+                    continue
+                if fixed is not None and frozenset(combo) not in fixed:
+                    continue
+                if int(rows.groupby(cols, observed=True).size().max()) > 1:
+                    terms.append(':'.join(cols))
+                else:
+                    residual.append(':'.join(cols))
+        self._x_within_terms = terms
+        self._x_within_info = {'within': within, 'terms': terms, 'residual': residual,
+                               'auto': not explicit}
+
+    def _pseudo_replication_check(self, data, unit, x):
+        """With x_within off: warn when the cells of the within factors hold
+        several rows but no random term separates them (case (c), trials
+        counted as independent units)."""
+        self._pseudo_rep = None
+        if not x:
+            return
+        within = [f for f in x
+                  if bool((data.groupby(unit, observed=True)[f].nunique() > 1).any())]
+        if not within:
+            return
+        if any(':' in g or '/' in g for g in self._id_groups()):
+            return                       # the user wrote cell terms into id
+        cols = [unit] + within
+        if int(data.groupby(cols, observed=True).size().max()) <= 1:
+            return
+        self._pseudo_rep = within
+        warnings.warn(
+            f"Several rows per {unit} and {' x '.join(within)} cell, but no random term "
+            f"for those cells (x_within is off): the repeated values count as independent "
+            f"{unit} units and p comes out too small. Set x_within = 'auto', or average "
+            "per cell.", stacklevel=2)
 
     def _check_nested_cells(self, family, data):
         """Refuse a nested term that has one row per cell, where it is the residual.
@@ -2279,6 +2424,14 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
         self._slope_correlated_effective = None
         self._slope_re_autoflipped = False
         self._slope_re_singular = False
+        _fit_rows = self.data
+        if _fit_rows is not None and 'is_outlier' in _fit_rows.columns:
+            _fit_rows = _fit_rows[~_fit_rows['is_outlier']]
+        # The within terms follow the fixed part: one stratum per within effect
+        # the model tests (an additive model gets no subject:A:B), so the fixed
+        # part is built first without them.
+        self._x_within_terms = []
+        self._resolve_x_within(_fit_rows, self._fixed_term_sets(self._build_formula()))
         formula = self._build_formula()
         self._backfill_options_from_formula(formula)
         self._validate_options_vs_formula(formula)
@@ -7904,7 +8057,8 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             slopes = self.options.slope
             if self._slope_by_active() and self._slope_by.get('built'):
                 re_terms = (self._slope_by_re_terms(subject)
-                            + [f'(1 | {g})' for g in groups[1:]])
+                            + [f'(1 | {g})' for g in groups[1:]]
+                            + [f'(1 | {g})' for g in getattr(self, '_x_within_terms', [])])
                 return f'{y} ~ {rhs} + ' + ' + '.join(re_terms)
             if slopes:
                 random_term = ' + '.join(['1'] + slopes)
@@ -7917,6 +8071,7 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
             else:
                 re_term = f'(1 | {subject})'
             re_terms = [re_term] + [f'(1 | {g})' for g in groups[1:]]
+            re_terms += [f'(1 | {g})' for g in getattr(self, '_x_within_terms', [])]
             return f'{y} ~ {rhs} + ' + ' + '.join(re_terms)
         return f'{y} ~ {rhs}'
 
@@ -8790,6 +8945,26 @@ class Kbstat(CldaMixin, SlopeByMixin, CurveMixin):
                       else 'Random grouping factors')
             _how = '' if len(_groups) < 2 else '  (crossed: one intercept each)'
             lines.append(f'  {_label}: {", ".join(_groups)}{_how}')
+        _xw = getattr(self, '_x_within_info', None)
+        if _xw:
+            _src = " (x_within = 'auto')" if _xw['auto'] else ''
+            lines.append(f"  Within factors         : {', '.join(_xw['within'])}{_src}")
+            if _xw['terms']:
+                lines += textwrap.wrap(
+                    'Within terms           : ' + ' + '.join(f'(1 | {t})' for t in _xw['terms']),
+                    90, initial_indent='  ', subsequent_indent=' ' * 27)
+            if _xw['residual']:
+                lines += textwrap.wrap(
+                    'Left out               : ' + ', '.join(_xw['residual'])
+                    + ' (one row per cell: that term is the residual)',
+                    90, initial_indent='  ', subsequent_indent=' ' * 27)
+        if getattr(self, '_pseudo_rep', None):
+            lines += textwrap.wrap(
+                'WARNING: several rows per ' + self._id_unit() + ' and '
+                + ' x '.join(self._pseudo_rep) + " cell but no random term for those cells "
+                "(x_within is off): they count as independent units, p is too small. "
+                "Set x_within = 'auto' or average per cell.",
+                70, initial_indent='  ', subsequent_indent='  ')
         re_note = self._re_structure_note()
         if re_note:
             lines.append(f'  Random-slope structure : {re_note}')

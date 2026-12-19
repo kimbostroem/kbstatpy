@@ -8,7 +8,7 @@ as demo 6, which is positive and right-skewed.
 
 The response is modelled on the log scale:
 
-    log(Reaction) ~ Period + (1 | Subject)
+    log(Reaction) ~ Period + (1 | Subject) + (1 | Subject:Period)
 
 The model is fitted in log space and the estimated marginal means, confidence
 intervals, and pairwise differences are back-transformed to milliseconds
@@ -29,7 +29,7 @@ options.y_transform  = 'log(y)'         # log-transform before fitting; back-tra
 options.x            = 'Period'          # fixed-effect factor(s)
 options.id           = 'Subject'         # random-effect grouping variable (subject ID)
 options.rename       = 'Reaction -> ReactionTime; Period -> Day'
-# options.formula    = 'log(Reaction) ~ Period + (1 | Subject)'  # alternative: Wilkinson formula (overrides y, x, id above)
+# options.formula    = 'log(Reaction) ~ Period + (1 | Subject) + (1 | Subject:Period)'  # alternative: Wilkinson formula (overrides y, x, id above)
 
 kb = Kbstat(options)
 kb.run_save()

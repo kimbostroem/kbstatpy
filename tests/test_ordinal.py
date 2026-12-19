@@ -57,6 +57,7 @@ LABELS = ['none', 'slight', 'moderate', 'strong', 'extreme']
 
 def _opts(name, **kw):
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.in_file, o.out_dir, o.figure_display = WINE, os.path.join(OUT, name), 'save_only'
     o.y, o.x, o.id, o.distribution = 'rating', 'temp, contact', 'judge', 'ordinal'
     o.posthoc_compare = 'temp'

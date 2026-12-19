@@ -22,7 +22,7 @@ and dose, whose levels keep the order listed. The reshape runs first, so
 
 The rabbit is the unit measured twelve times, so it enters as random intercept:
 
-    deltaBP ~ Treatment * dose + (1|Rabbit),   gamma, log link
+    deltaBP ~ Treatment * dose + (1|Rabbit) + (1|Rabbit:dose),   gamma, log link
 
 The rises are positive and their scatter grows with the dose: the rabbits lie
 within 1 mmHg of each other at 6.25 µg and 17 mmHg apart at 100 µg. A normal model assumes one
@@ -69,6 +69,7 @@ options.x_units      = ', µg'
 options.interaction  = 'Treatment, dose'
 options.posthoc_family = 'pooled'      # the six dose comparisons are one question: one family
 options.id           = 'Rabbit'           # the unit of the wide rows
+options.x_within     = 'dose'             # (1 | Rabbit:dose); a Rabbit:Treatment stratum is estimated as 0 here
 options.rename       = 'deltaBP -> Blood pressure rise; dose -> Dose'
 
 kb = Kbstat(options)

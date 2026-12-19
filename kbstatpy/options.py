@@ -205,6 +205,22 @@ class KbstatOptions:
     # Name the condition, not the trial number. The same as writing
     # id = 'subject/session', which sets it too. '' (default) = none.
     nested: str = ''
+    # Which factors of x are WITHIN factors (vary inside each unit of id). Each
+    # gets a random intercept per unit and level, (1 | subject:A), and each
+    # combination of within factors one per unit and cell, (1 | subject:A:B):
+    # the error strata of a repeated-measures ANOVA, Error(subject/(A*B)), so
+    # every within effect is tested against how that effect varies between
+    # units. Without them, repeated values per cell count as independent units
+    # (pseudo-replication) and p comes out too small.
+    #   'auto' (default) — the factors of x whose level changes within at least
+    #           one unit of id.
+    #   'A, B' (or a list) — these factors; each must vary within units.
+    #   '' or 'none' — off: (1 | subject) only, as before 2.10.
+    # A term is added only where its cells hold more than one row; with one row
+    # per cell it would be the residual itself and is left out (Summary.txt
+    # says so). Needs options.id; ignored when options.formula is given, which
+    # writes the random part itself.
+    x_within: object = 'auto'
     slope: object = ''       # random slope(s) on id (list or comma-separated)
     # Constrained longitudinal data analysis (cLDA) for randomised pre/post
     # designs: 'Time: pre' (or just 'pre', if only one factor of x has that

@@ -149,6 +149,14 @@ Demo 4 uses the `ergoStool` data (nlme): 9 subjects each rate the perceived effo
 
 A four-level within-subject factor is also a more honest demonstration than a two-level one: a repeated-measures ANOVA with only two conditions is just a paired t-test (`F = t²`), already covered in Demo 2.
 
+### Within factors and their error strata (`x_within`, Demo 28)
+
+A within effect has to be tested against how *that* effect varies between the units, not against a pooled residual. A random intercept per subject alone, `(1 | subject)`, has a single error term, the residual, and it is a pool: of how the effect of A varies between subjects (subject × A), of how the effect of B varies (subject × B), of their interaction, and of any repeats within a cell. Testing A against that pool is fair only when all its parts are equal (compound symmetry, the sphericity assumption of the univariate repeated-measures ANOVA). Where subjects differ strongly in their response to A, the pool is too small for A and has too many df, and p for A is too small. Where the cells hold several values (trials), the pool is mostly trial-to-trial scatter, the repeats count as units, and DF2 runs up to the number of rows: pseudo-replication.
+
+`x_within` adds the error strata of the repeated-measures ANOVA, `Error(subject/(A*B))`: a random intercept per subject and level of each within factor, `(1 | subject:A)`, and per subject and cell of each within interaction in the model, `(1 | subject:A:B)`. With one value per subject and cell, the highest stratum is the residual and is left out, and a balanced design then reproduces the repeated-measures ANOVA with its DF2 = (n − 1)(a − 1) etc. The default `'auto'` (since 3.0) takes every factor of `x` that varies within a unit of `id`; `'none'` restores the single random intercept, and kbstatpy then warns where cells hold repeats. Terms follow the fixed part: an additive model gets no interaction strata; a factor with a random slope on the unit is not given a stratum too, since the slope already models that variation.
+
+Demo 28 shows it on the `Machines` data (nlme): six workers × three machines × three repeats. `(1 | Worker)` gives F(2, 46) = 87.8, p = 2 × 10⁻¹⁶; with `(1 | Worker:Machine)` it is F(2, 10) = 20.6, p = 0.0003, the evidence of six workers. The cell ICC in VARIANCE COMPONENTS (0.94) says why: the workers' machine effects differ far more than their repeats. Whether a stratum is needed can be checked rather than assumed: `random_test` gives the likelihood-ratio test of each `subject:A` term, and a stratum estimated at 0 gives a singular fit (see the SINGULAR FIT warning), where averaging per cell is the safe test.
+
 ### Pearson and partial correlation (Demo 5)
 
 Pearson r between two variables X and Y captures their total linear association, including any portion mediated by or confounded with a third variable Z. This is a classical analysis available in any statistics package.

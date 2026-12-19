@@ -57,6 +57,7 @@ def toy(n_subj=24, seed=3):
 
 def fit(df, interaction=True):
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.y, o.x, o.id = 'y', 'group, limb, eyes', 'subject'
     # Explicit either way: the default is 'auto' (every estimable interaction),
     # so the additive model is now something a test has to ask for.

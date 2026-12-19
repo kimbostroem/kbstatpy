@@ -63,6 +63,7 @@ def fit(**kw):
     csv = os.path.join(OUT, 'toy.csv')
     toy().to_csv(csv, index=False)
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.in_file = csv
     o.out_dir, o.figure_display = OUT, 'save_only'
     for k_, v in kw.items():
@@ -136,6 +137,7 @@ def fit_multi(**kw):
     csv = os.path.join(OUT, 'multi.csv')
     toy_multi().to_csv(csv, index=False)
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.in_file = csv
     o.out_dir, o.figure_display = OUT, 'save_only'
     for k_, v in kw.items():

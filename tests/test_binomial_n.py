@@ -74,6 +74,7 @@ def run(data=None, **kw):
     csv = os.path.join(OUT, 'toy.csv')
     (toy() if data is None else data).to_csv(csv, index=False)
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.in_file, o.out_dir, o.figure_display = csv, OUT, 'save_only'
     o.save_script = False
     o.y, o.x, o.id, o.binomial_n = 'hits', 'grp', 'subject', 'n'

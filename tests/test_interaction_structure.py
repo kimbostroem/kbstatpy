@@ -63,6 +63,7 @@ def toy(levels, drop=(), n_subj=24, seed=1):
 
 def fit(df, interaction, factors='A, B', steps=('fit',)):
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.y, o.x, o.id = 'y', factors, 'subj'
     o.interaction = interaction
     o.out_dir, o.figure_display = OUT, 'save_only'

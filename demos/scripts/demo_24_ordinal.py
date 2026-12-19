@@ -10,7 +10,7 @@ This demo uses `wine` (ordinal; Randall 1989): nine judges rated the bitterness
 of white wines from 1 (least) to 5 (most bitter). The wines were made at two
 temperatures (cold, warm), with or without skin contact:
 
-    rating ~ temp * contact + (1 | judge)
+    rating ~ temp * contact + (1 | judge) + (1 | judge:temp) + (1 | judge:contact) + (1 | judge:temp:contact)
 
 What to look at:
 

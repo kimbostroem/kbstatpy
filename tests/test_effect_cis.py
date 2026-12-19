@@ -70,6 +70,7 @@ def check(name, cond, detail=''):
 def run(in_file, y, x, id_='', distribution='normal', interaction='all',
         constraints='', save=False, sub='out', alpha=0.05):
     o = KbstatOptions()
+    o.x_within = 'none'   # this test is about the (1 | id) structure of before 3.0
     o.in_file = in_file
     o.out_dir = os.path.join(OUT, sub)
     o.y, o.x, o.id = y, x, id_

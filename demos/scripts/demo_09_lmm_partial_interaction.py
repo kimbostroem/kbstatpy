@@ -9,7 +9,7 @@ across six complete blocks (24 plots).
 
 Only the one hypothesised interaction is included:
 
-    yield ~ N + P*K + (1 | block)
+    yield ~ N + P*K + (1 | block) + (1 | block:N) + (1 | block:P) + (1 | block:K)
 
 Where classical two-way ANOVA tests all pairwise interactions at once, this fits
 just the theoretically motivated P×K term, keeping the model parsimonious and
@@ -32,7 +32,7 @@ options.interaction  = 'P, K'            # test only the P×K interaction (not N
 options.rename       = ('yield -> CropYield; N -> Nitrogen; P -> Phosphate; K -> Potassium; block -> Block; '
                         'N: 0 -> absent, 1 -> applied; P: 0 -> absent, 1 -> applied; K: 0 -> absent, 1 -> applied')
 options.x_order      = 'Nitrogen: absent, applied; Phosphate: absent, applied; Potassium: absent, applied'
-# options.formula    = 'yield ~ N + P*K + (1 | block)'  # alternative: Wilkinson formula (overrides y, x, id, interaction above)
+# options.formula    = 'yield ~ N + P*K + (1 | block) + (1 | block:N) + (1 | block:P) + (1 | block:K)'  # alternative: Wilkinson formula (overrides y, x, id, interaction above)
 
 kb = Kbstat(options)
 kb.run_save()
